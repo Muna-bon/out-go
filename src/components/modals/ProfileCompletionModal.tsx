@@ -28,6 +28,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  consumePendingContinuation,
+  clearPendingContinuation,
+} from "@/utils/profileValidation";
 import { toast } from "sonner";
 import runnerImg from "@/assets/outgo-runner.png";
 
@@ -88,14 +92,34 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
   );
   const [isSaving, setIsSaving] = useState(false);
 
-  // Sync initialData or detectedLocation if state is blank
+  // Sync initialData & detectedLocation whenever modal opens or initialData changes
   useEffect(() => {
-    if (initialData?.name && !name) setName(initialData.name);
-    if (initialData?.bio && !bio) setBio(initialData.bio);
-    if (!location && (initialData?.location || detectedLocation)) {
-      setLocation(initialData?.location || detectedLocation);
+    if (!open) return;
+
+    if (initialData?.name) {
+      setName(initialData.name);
     }
-  }, [initialData, detectedLocation]);
+    if (initialData?.bio) {
+      setBio(initialData.bio);
+    }
+    const locToUse =
+      initialData?.location &&
+      initialData.location !== "Location not set" &&
+      initialData.location !== "Detecting location..."
+        ? initialData.location
+        : detectedLocation && detectedLocation !== "Detecting location..."
+          ? detectedLocation
+          : "";
+    if (locToUse) {
+      setLocation(locToUse);
+    }
+    if (Array.isArray(initialData?.interests) && initialData.interests.length > 0) {
+      setInterests(initialData.interests);
+    }
+    if (Array.isArray(initialData?.availability) && initialData.availability.length > 0) {
+      setAvailability(initialData.availability);
+    }
+  }, [open, initialData, detectedLocation]);
 
   const handleDetectGPS = async () => {
     const loc = await detectLocation(false);
@@ -118,24 +142,47 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      toast.error("Please enter your name.");
+    const trimmedName = name.trim();
+    const trimmedLocation = location.trim();
+    const trimmedBio = bio.trim();
+
+    if (!trimmedName) {
+      toast.error("Please enter your full name.");
       return;
     }
-    if (!location.trim()) {
-      toast.error("Please enter or auto-detect your location.");
+    if (
+      !trimmedLocation ||
+      trimmedLocation === "Location not set" ||
+      trimmedLocation === "Detecting location..."
+    ) {
+      toast.error("Please enter or auto-detect your current city/location.");
+      return;
+    }
+    if (!trimmedBio) {
+      toast.error("Please add a short bio so partners know a bit about you.");
+      return;
+    }
+    if (interests.length === 0) {
+      toast.error("Please select at least one favorite activity.");
+      return;
+    }
+    if (availability.length === 0) {
+      toast.error("Please select at least one preferred workout time.");
       return;
     }
 
     setIsSaving(true);
     try {
+      const { data: sessionData } = await supabase.auth.getUser();
+      const activeUser = sessionData?.user || null;
+
       // 1. Update Supabase Auth metadata
       const { data: authData, error: authErr } = await supabase.auth.updateUser({
         data: {
-          full_name: name.trim(),
-          name: name.trim(),
-          location: location.trim(),
-          bio: bio.trim(),
+          full_name: trimmedName,
+          name: trimmedName,
+          location: trimmedLocation,
+          bio: trimmedBio,
           interests,
           availability,
         },
@@ -146,15 +193,15 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
       }
 
       // 2. Upsert to public.profiles table if authenticated
-      const user = authData?.user;
+      const user = authData?.user || activeUser;
       if (user) {
         try {
           await supabase.from("profiles").upsert({
             id: user.id,
-            name: name.trim(),
+            name: trimmedName,
             email: user.email,
-            location: location.trim(),
-            bio: bio.trim(),
+            location: trimmedLocation,
+            bio: trimmedBio,
             interests,
             preferred_time: availability.join(", "),
             updated_at: new Date().toISOString(),
@@ -165,9 +212,11 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
       }
 
       const updatedData = {
-        name: name.trim(),
-        location: location.trim(),
-        bio: bio.trim(),
+        userId: user?.id,
+        name: trimmedName,
+        full_name: trimmedName,
+        location: trimmedLocation,
+        bio: trimmedBio,
         interests,
         availability,
       };
@@ -183,11 +232,21 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
         onProfileUpdated(updatedData);
       }
 
-      toast.success("Profile completed successfully!", {
-        description: "You're all set to discover activities and match with nearby partners.",
-      });
-
+      const pending = consumePendingContinuation();
       onOpenChange(false);
+
+      if (pending) {
+        toast.success("Profile completed!", {
+          description: `Continuing to ${pending.actionDescription}...`,
+        });
+        setTimeout(() => {
+          pending.onContinue();
+        }, 150);
+      } else {
+        toast.success("Profile completed successfully!", {
+          description: "You're all set to discover activities and match with nearby partners.",
+        });
+      }
     } catch (err: any) {
       toast.error(err?.message || "Failed to update profile. Please try again.");
     } finally {
@@ -196,6 +255,7 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
   };
 
   const handleDismiss = () => {
+    clearPendingContinuation();
     toast.info("Profile setup postponed", {
       description: "Note: Key features (creating activities, sending partner pairings, and joining activities) remain locked until your profile is complete.",
       duration: 6000,
@@ -203,8 +263,15 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
     onOpenChange(false);
   };
 
+  const handleDialogChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      clearPendingContinuation();
+    }
+    onOpenChange(nextOpen);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleDialogChange}>
       <DialogContent className="sm:max-w-xl max-h-[92vh] overflow-y-auto p-0 gap-0 border-border shadow-2xl rounded-2xl [&>button:last-child]:hidden">
         {/* Animated Header Banner with Logo & Orbiting Badges */}
         <div className="relative overflow-hidden bg-gradient-to-br from-primary/20 via-primary/10 to-background p-6 sm:p-8 text-center border-b border-border">
@@ -359,7 +426,7 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
 
           <div className="space-y-1.5">
             <Label htmlFor="modal-bio" className="text-xs font-semibold">
-              Short Bio & Fitness Aspirations
+              Short Bio & Fitness Aspirations <span className="text-primary">*</span>
             </Label>
             <Textarea
               id="modal-bio"
@@ -367,6 +434,7 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
               className="resize-none h-20 text-sm"
               value={bio}
               onChange={(e) => setBio(e.target.value)}
+              required
             />
           </div>
 
@@ -375,9 +443,9 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
             <div className="flex items-center justify-between">
               <Label className="text-xs font-semibold flex items-center gap-1.5">
                 <Heart className="h-3.5 w-3.5 text-primary" />
-                Your Favorite Activities
+                Your Favorite Activities <span className="text-primary">*</span>
               </Label>
-              <span className="text-[11px] text-muted-foreground">Select all that apply</span>
+              <span className="text-[11px] text-muted-foreground">Select at least one</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {AVAILABLE_INTERESTS.map((interest) => {
@@ -406,9 +474,9 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
             <div className="flex items-center justify-between">
               <Label className="text-xs font-semibold flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5 text-primary" />
-                When Are You Most Active?
+                When Are You Most Active? <span className="text-primary">*</span>
               </Label>
-              <span className="text-[11px] text-muted-foreground">Preferred schedules</span>
+              <span className="text-[11px] text-muted-foreground">Select at least one</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {AVAILABLE_AVAILABILITY.map((time) => {

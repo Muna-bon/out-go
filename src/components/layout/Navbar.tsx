@@ -27,6 +27,7 @@ const Navbar = () => {
 
   const handleSignOut = async () => {
     try {
+      localStorage.removeItem("outgo_user_profile");
       await supabase.auth.signOut();
       toast.success("Logged out successfully");
       navigate("/");

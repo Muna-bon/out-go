@@ -26,8 +26,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
-import { isProfileComplete, getCachedUserProfile, UserProfileData } from "@/utils/profileValidation";
-import ProfileCompletionModal from "@/components/modals/ProfileCompletionModal";
+import { requireCompleteProfile } from "@/utils/profileValidation";
 import { toast } from "sonner";
 import {
   Select,
@@ -92,7 +91,6 @@ const CreateActivity = () => {
   const [isDragging, setIsDragging] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [showProfileModal, setShowProfileModal] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { location: detectedLocation, isLocating, detectLocation } = useUserLocation();
@@ -208,33 +206,9 @@ const CreateActivity = () => {
     }
   };
 
-  const onSubmit = async (values: z.infer<typeof formSchema>) => {
-    if (!currentUser) {
-      toast.error("Please sign in to create an activity.");
-      navigate("/login");
-      return;
-    }
-
-    // Check if profile is complete
-    const meta = currentUser.user_metadata || {};
-    const cached = getCachedUserProfile();
-    const userProfile: UserProfileData = {
-      name: meta.full_name || meta.name || cached?.name || "",
-      full_name: meta.full_name || meta.name || cached?.full_name || "",
-      location: meta.location || cached?.location || "",
-      bio: meta.bio || cached?.bio || "",
-      interests: meta.interests || cached?.interests || [],
-      availability: meta.availability || cached?.availability || [],
-    };
-
-    const profileComplete = isProfileComplete(userProfile);
-    if (!profileComplete) {
-      toast.warning("Complete Your Profile First", {
-        description: "You need a complete profile (name, bio, location, interests, workout schedule) to publish activities.",
-      });
-      setShowProfileModal(true);
-      return;
-    }
+  const publishActivity = async (values: z.infer<typeof formSchema>) => {
+    const { data: { user: latestUser } } = await supabase.auth.getUser();
+    const activeUser = latestUser || currentUser;
 
     setIsSubmitting(true);
 
@@ -258,9 +232,9 @@ const CreateActivity = () => {
         image: selectedImage,
         createdAt: new Date().toISOString(),
         organizer: {
-          id: currentUser.id,
-          name: currentUser.user_metadata?.full_name || currentUser.user_metadata?.name || "Host",
-          avatar: currentUser.user_metadata?.avatar_url || null,
+          id: activeUser?.id || "host",
+          name: activeUser?.user_metadata?.full_name || activeUser?.user_metadata?.name || "Host",
+          avatar: activeUser?.user_metadata?.avatar_url || null,
         },
       };
 
@@ -272,19 +246,21 @@ const CreateActivity = () => {
       localStorage.setItem(existingKey, JSON.stringify(parsed));
 
       // Attempt Supabase insert if activities table exists
-      try {
-        await supabase.from("activities").insert({
-          id: activityId,
-          title: newActivity.title,
-          description: newActivity.description,
-          category: newActivity.category,
-          location: newActivity.location,
-          date: newActivity.date,
-          time: newActivity.time,
-          user_id: currentUser.id,
-        });
-      } catch (err) {
-        // local persistence is primary
+      if (activeUser?.id) {
+        try {
+          await supabase.from("activities").insert({
+            id: activityId,
+            title: newActivity.title,
+            description: newActivity.description,
+            category: newActivity.category,
+            location: newActivity.location,
+            date: newActivity.date,
+            time: newActivity.time,
+            user_id: activeUser.id,
+          });
+        } catch (err) {
+          // local persistence is primary
+        }
       }
 
       toast.success("Activity Published Successfully! 🎉", {
@@ -297,6 +273,18 @@ const CreateActivity = () => {
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const onSubmit = async (values: z.infer<typeof formSchema>) => {
+    if (!currentUser) {
+      toast.error("Please sign in to create an activity.");
+      navigate("/login");
+      return;
+    }
+
+    await requireCompleteProfile("publish your activity", () => {
+      publishActivity(values);
+    });
   };
 
   return (
@@ -856,12 +844,6 @@ const CreateActivity = () => {
           </motion.div>
         </div>
       </div>
-
-      {/* Profile Completion Modal if profile is incomplete */}
-      <ProfileCompletionModal
-        open={showProfileModal}
-        onOpenChange={setShowProfileModal}
-      />
     </Layout>
   );
 };

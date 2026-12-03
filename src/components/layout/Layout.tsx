@@ -2,7 +2,7 @@ import { ReactNode, useState, useEffect } from "react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
 import ProfileCompletionModal from "@/components/modals/ProfileCompletionModal";
-import { getCachedUserProfile } from "@/utils/profileValidation";
+import { getCachedUserProfile, mergeUserProfile } from "@/utils/profileValidation";
 import { supabase } from "@/integrations/supabase/client";
 
 interface LayoutProps {
@@ -16,20 +16,13 @@ const Layout = ({ children, hideNavbar = false, hideFooter = false }: LayoutProp
   const [profileData, setProfileData] = useState<any>(null);
 
   useEffect(() => {
-    const handleOpenModal = () => {
+    const handleOpenModal = async () => {
       // Refresh current user data if available
-      supabase.auth.getUser().then(({ data: { user } }) => {
-        const meta = user?.user_metadata || {};
-        const cached = getCachedUserProfile();
-        setProfileData({
-          name: meta.full_name || meta.name || cached?.name || "",
-          location: meta.location || cached?.location || "",
-          bio: meta.bio || cached?.bio || "",
-          interests: meta.interests || cached?.interests || [],
-          availability: meta.availability || cached?.availability || [],
-        });
-        setProfileModalOpen(true);
-      });
+      const { data: { user } } = await supabase.auth.getUser();
+      const cached = getCachedUserProfile(user?.id);
+      const merged = user ? mergeUserProfile(user, cached) : (cached || {});
+      setProfileData(merged);
+      setProfileModalOpen(true);
     };
 
     window.addEventListener("outgo-open-profile-completion", handleOpenModal);

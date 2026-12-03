@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
 export interface UserProfileData {
+  userId?: string;
   name?: string;
   full_name?: string;
   location?: string;
@@ -13,6 +14,13 @@ export interface UserProfileData {
   interests?: string[];
   availability?: string[];
 }
+
+interface PendingContinuation {
+  actionDescription: string;
+  onContinue: () => void;
+}
+
+let pendingContinuation: PendingContinuation | null = null;
 
 export const isProfileComplete = (profile: UserProfileData | null | undefined): boolean => {
   if (!profile) return false;
@@ -34,7 +42,7 @@ export const isProfileComplete = (profile: UserProfileData | null | undefined): 
 
 export const getProfileMissingFields = (profile: UserProfileData | null | undefined): string[] => {
   const missing: string[] = [];
-  if (!profile) return ["Name", "Location", "Bio", "Interests", "Workout Times"];
+  if (!profile) return ["Display Name", "City / Location", "Short Bio", "Activity Interests", "Workout Schedule"];
 
   const name = (profile.full_name || profile.name || "").trim();
   const location = (profile.location || "").trim();
@@ -54,18 +62,49 @@ export const getProfileMissingFields = (profile: UserProfileData | null | undefi
 };
 
 /**
- * Gets cached profile from localStorage or fallback
+ * Gets cached profile from localStorage (optionally matching a specific userId)
  */
-export const getCachedUserProfile = (): UserProfileData | null => {
+export const getCachedUserProfile = (expectedUserId?: string): UserProfileData | null => {
   try {
     const cached = localStorage.getItem("outgo_user_profile");
     if (cached) {
-      return JSON.parse(cached);
+      const parsed = JSON.parse(cached) as UserProfileData;
+      if (expectedUserId && parsed.userId && parsed.userId !== expectedUserId) {
+        return null;
+      }
+      return parsed;
     }
   } catch (err) {
     console.warn("Could not read cached profile:", err);
   }
   return null;
+};
+
+/**
+ * Merges Supabase user metadata with local cached profile safely
+ * (avoiding empty arrays or placeholders overriding completed values).
+ */
+export const mergeUserProfile = (user: any, cached: UserProfileData | null): UserProfileData => {
+  const meta = user?.user_metadata || {};
+  const metaInterests = Array.isArray(meta.interests) && meta.interests.length > 0 ? meta.interests : null;
+  const cachedInterests = Array.isArray(cached?.interests) && cached!.interests!.length > 0 ? cached!.interests! : [];
+
+  const metaAvailability = Array.isArray(meta.availability) && meta.availability.length > 0 ? meta.availability : null;
+  const cachedAvailability = Array.isArray(cached?.availability) && cached!.availability!.length > 0 ? cached!.availability! : [];
+
+  const metaLoc = (meta.location || "").trim();
+  const cachedLoc = (cached?.location || "").trim();
+  const validMetaLoc = metaLoc && metaLoc !== "Location not set" && metaLoc !== "Detecting location..." ? metaLoc : "";
+
+  return {
+    userId: user?.id || cached?.userId,
+    name: (meta.full_name || meta.name || cached?.name || "").trim(),
+    full_name: (meta.full_name || meta.name || cached?.full_name || "").trim(),
+    location: validMetaLoc || cachedLoc,
+    bio: (meta.bio || cached?.bio || "").trim(),
+    interests: metaInterests || cachedInterests,
+    availability: metaAvailability || cachedAvailability,
+  };
 };
 
 /**
@@ -80,8 +119,25 @@ export const openProfileCompletionModal = (reason?: string) => {
 };
 
 /**
+ * Consumes and returns the pending gated action callback once profile completion succeeds.
+ */
+export const consumePendingContinuation = (): PendingContinuation | null => {
+  const pending = pendingContinuation;
+  pendingContinuation = null;
+  return pending;
+};
+
+/**
+ * Clears any pending continuation (e.g. if the user postpones profile setup).
+ */
+export const clearPendingContinuation = () => {
+  pendingContinuation = null;
+};
+
+/**
  * Validates whether the user can perform a key action.
- * If not authenticated or profile is incomplete, alerts the user and opens the modal.
+ * If not authenticated or profile is incomplete, alerts the user, stores the
+ * action for automatic continuation, and opens the profile completion modal.
  */
 export const requireCompleteProfile = async (
   actionDescription: string,
@@ -89,21 +145,8 @@ export const requireCompleteProfile = async (
 ): Promise<boolean> => {
   try {
     const { data: { user } } = await supabase.auth.getUser();
-
-    // Check localStorage cache first
-    let profile = getCachedUserProfile();
-
-    if (user) {
-      const meta = user.user_metadata || {};
-      profile = {
-        name: meta.full_name || meta.name || profile?.name || "",
-        full_name: meta.full_name || meta.name || profile?.full_name || "",
-        location: meta.location || profile?.location || "",
-        bio: meta.bio || profile?.bio || "",
-        interests: meta.interests || profile?.interests || [],
-        availability: meta.availability || profile?.availability || [],
-      };
-    }
+    const cached = getCachedUserProfile(user?.id);
+    const profile = user ? mergeUserProfile(user, cached) : cached;
 
     if (!user && !profile) {
       toast.error("Sign in required", {
@@ -114,11 +157,15 @@ export const requireCompleteProfile = async (
 
     if (!isProfileComplete(profile)) {
       const missing = getProfileMissingFields(profile);
+      pendingContinuation = {
+        actionDescription,
+        onContinue: onComplete,
+      };
       toast.warning("Profile completion required", {
-        description: `Please finish setting up your ${missing.slice(0, 2).join(" & ")} before you ${actionDescription}.`,
+        description: `Please finish setting up your ${missing.slice(0, 2).join(" & ")} to continue and ${actionDescription}.`,
         duration: 5000,
       });
-      openProfileCompletionModal(`Profile completion is required to ${actionDescription}.`);
+      openProfileCompletionModal(`Complete your profile to ${actionDescription}.`);
       return false;
     }
 
@@ -126,7 +173,6 @@ export const requireCompleteProfile = async (
     return true;
   } catch (err) {
     console.warn("Profile check error:", err);
-    // Allow action if check fails unexpectedly
     onComplete();
     return true;
   }

@@ -30,7 +30,12 @@ import ProfileCompletionModal from "@/components/modals/ProfileCompletionModal";
 import SettingsModal from "@/components/modals/SettingsModal";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
-import { isProfileComplete, getProfileMissingFields } from "@/utils/profileValidation";
+import {
+  isProfileComplete,
+  getProfileMissingFields,
+  getCachedUserProfile,
+  mergeUserProfile,
+} from "@/utils/profileValidation";
 import { toast } from "sonner";
 
 const Profile = () => {
@@ -79,11 +84,16 @@ const Profile = () => {
         }
 
         const meta = user.user_metadata || {};
-        let loadedName = meta.full_name || meta.name || user.email?.split("@")[0] || "User";
-        let loadedLocation = meta.location || (detectedLocation && detectedLocation !== "Detecting location..." ? detectedLocation : "");
-        let loadedBio = meta.bio || "";
-        let loadedInterests: string[] = Array.isArray(meta.interests) ? meta.interests : [];
-        let loadedAvailability: string[] = Array.isArray(meta.availability) ? meta.availability : [];
+        const cached = getCachedUserProfile(user.id);
+        const merged = mergeUserProfile(user, cached);
+
+        let loadedName = merged.name || user.email?.split("@")[0] || "User";
+        let loadedLocation =
+          merged.location ||
+          (detectedLocation && detectedLocation !== "Detecting location..." ? detectedLocation : "");
+        let loadedBio = merged.bio || "";
+        let loadedInterests: string[] = Array.isArray(merged.interests) ? merged.interests : [];
+        let loadedAvailability: string[] = Array.isArray(merged.availability) ? merged.availability : [];
 
         // Attempt to query the public.profiles database table if available
         try {
@@ -94,14 +104,14 @@ const Profile = () => {
             .maybeSingle();
 
           if (dbProfile && !dbError) {
-            if (dbProfile.name) loadedName = dbProfile.name;
-            if (dbProfile.location) loadedLocation = dbProfile.location;
-            if (dbProfile.bio) loadedBio = dbProfile.bio;
-            if (Array.isArray(dbProfile.interests) && dbProfile.interests.length > 0) {
+            if (dbProfile.name && !loadedName) loadedName = dbProfile.name;
+            if (dbProfile.location && !loadedLocation) loadedLocation = dbProfile.location;
+            if (dbProfile.bio && !loadedBio) loadedBio = dbProfile.bio;
+            if (Array.isArray(dbProfile.interests) && dbProfile.interests.length > 0 && loadedInterests.length === 0) {
               loadedInterests = dbProfile.interests;
             }
-            if (dbProfile.preferred_time) {
-              loadedAvailability = dbProfile.preferred_time.split(",").map((s: string) => s.trim());
+            if (dbProfile.preferred_time && loadedAvailability.length === 0) {
+              loadedAvailability = dbProfile.preferred_time.split(",").map((s: string) => s.trim()).filter(Boolean);
             }
           }
         } catch (e) {
@@ -152,6 +162,7 @@ const Profile = () => {
 
   const handleSignOut = async () => {
     try {
+      localStorage.removeItem("outgo_user_profile");
       await supabase.auth.signOut();
       toast.success("Signed out successfully.");
       navigate("/");
