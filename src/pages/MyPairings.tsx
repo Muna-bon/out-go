@@ -1,7 +1,18 @@
-import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Link } from "react-router-dom";
-import { Users, UserPlus, Check, X, MessageCircle, Calendar, MapPin, Star, Clock, ChevronRight } from "lucide-react";
+import { useState, useEffect, useCallback } from "react";
+import { motion } from "framer-motion";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  Users,
+  UserPlus,
+  Check,
+  X,
+  MessageCircle,
+  Calendar,
+  MapPin,
+  Star,
+  Clock,
+  RefreshCw,
+} from "lucide-react";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,10 +25,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { formatDistanceToNow } from "date-fns";
 
 interface PairingRequest {
   id: string;
+  senderId?: string;
+  receiverId?: string;
   name: string;
+  avatarUrl?: string | null;
   age: number;
   distance: string;
   activityType: string;
@@ -26,11 +42,14 @@ interface PairingRequest {
   message: string;
   sentAt: string;
   rating: number;
+  isDb?: boolean;
 }
 
 interface ActivePairing {
   id: string;
+  partnerId?: string;
   name: string;
+  avatarUrl?: string | null;
   activityType: string;
   pace: string;
   preferredTime: string;
@@ -40,131 +59,261 @@ interface ActivePairing {
   sessionsCompleted: number;
 }
 
-const incomingRequests: PairingRequest[] = [
-  {
-    id: "1",
-    name: "Alex Thompson",
-    age: 29,
-    distance: "0.4 miles",
-    activityType: "Walking",
-    pace: "Moderate",
-    preferredTime: "Morning",
-    message: "Hey! I saw that you enjoy morning walks. I'm new to the neighborhood and looking for a walking buddy. Would love to explore the parks together!",
-    sentAt: "2 hours ago",
-    rating: 4.7,
-  },
-  {
-    id: "2",
-    name: "Rachel Kim",
-    age: 27,
-    distance: "1.1 miles",
-    activityType: "Jogging",
-    pace: "Fast",
-    preferredTime: "Evening",
-    message: "Training for a half marathon and need an accountability partner. Your pace seems perfect for my training goals!",
-    sentAt: "5 hours ago",
-    rating: 4.9,
-  },
-];
-
-const sentRequests: PairingRequest[] = [
-  {
-    id: "3",
-    name: "Sarah Johnson",
-    age: 28,
-    distance: "0.5 miles",
-    activityType: "Walking",
-    pace: "Moderate",
-    preferredTime: "Morning",
-    message: "Would love to be your walking buddy!",
-    sentAt: "1 day ago",
-    rating: 4.8,
-  },
-];
-
-const activePairings: ActivePairing[] = [
-  {
-    id: "4",
-    name: "Mike Chen",
-    activityType: "Jogging",
-    pace: "Fast",
-    preferredTime: "Evening",
-    nextSession: "Tomorrow, 6:00 PM",
-    location: "Central Park",
-    rating: 4.9,
-    sessionsCompleted: 12,
-  },
-  {
-    id: "5",
-    name: "Emily Davis",
-    activityType: "Walking",
-    pace: "Leisurely",
-    preferredTime: "Afternoon",
-    nextSession: "Saturday, 3:00 PM",
-    location: "Riverside Trail",
-    rating: 4.7,
-    sessionsCompleted: 5,
-  },
-];
-
 const MyPairings = () => {
-  const [requests, setRequests] = useState(incomingRequests);
-  const [sent, setSent] = useState(sentRequests);
-  const [pairings, setPairings] = useState(activePairings);
-  const [selectedRequest, setSelectedRequest] = useState<PairingRequest | null>(null);
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get("tab") || "active";
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const [hasManuallySwitchedTab, setHasManuallySwitchedTab] = useState(Boolean(searchParams.get("tab")));
+  const [requests, setRequests] = useState<PairingRequest[]>([]);
+  const [sent, setSent] = useState<PairingRequest[]>([]);
+  const [pairings, setPairings] = useState<ActivePairing[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [showScheduleDialog, setShowScheduleDialog] = useState(false);
   const [selectedPairing, setSelectedPairing] = useState<ActivePairing | null>(null);
 
-  useEffect(() => {
+  const loadPairings = useCallback(async () => {
+    setIsLoading(true);
     try {
-      const storedSent = JSON.parse(localStorage.getItem("outgo_user_pairings_sent") || "[]");
-      if (storedSent && storedSent.length > 0) {
-        const storedIds = new Set(storedSent.map((s: any) => s.id));
-        const filteredInitial = sentRequests.filter((s) => !storedIds.has(s.id));
-        setSent([...storedSent, ...filteredInitial]);
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setRequests([]);
+        setSent([]);
+        setPairings([]);
+        setIsLoading(false);
+        return;
       }
-    } catch (e) {
-      console.warn("Could not parse sent pairings from storage:", e);
+
+      // Fetch all pairing_requests involving the current user
+      const { data: allRows, error: reqErr } = await supabase
+        .from("pairing_requests")
+        .select("*")
+        .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
+        .order("created_at", { ascending: false });
+
+      if (reqErr) {
+        console.warn("Error fetching pairing_requests:", reqErr.message);
+      }
+
+      const rows = Array.isArray(allRows) ? allRows : [];
+
+      // Collect all counterpart profile IDs
+      const profileIds = Array.from(
+        new Set(
+          rows
+            .flatMap((r: any) => [r.sender_id, r.receiver_id])
+            .filter((pid: string) => pid && pid !== user.id)
+        )
+      );
+
+      let profileMap: Record<string, any> = {};
+      if (profileIds.length > 0) {
+        const { data: profilesData } = await supabase
+          .from("profiles")
+          .select("*")
+          .in("id", profileIds);
+
+        if (Array.isArray(profilesData)) {
+          profilesData.forEach((p: any) => {
+            profileMap[p.id] = p;
+          });
+        }
+      }
+
+      const formatTimeAgo = (iso?: string) => {
+        if (!iso) return "Recently";
+        try {
+          return formatDistanceToNow(new Date(iso), { addSuffix: true });
+        } catch {
+          return "Recently";
+        }
+      };
+
+      const incomingList: PairingRequest[] = [];
+      const sentList: PairingRequest[] = [];
+      const activeList: ActivePairing[] = [];
+
+      rows.forEach((row: any) => {
+        if (row.status === "pending" && row.receiver_id === user.id) {
+          const sender = profileMap[row.sender_id] || {};
+          incomingList.push({
+            id: row.id,
+            senderId: row.sender_id,
+            receiverId: row.receiver_id,
+            name: sender.name || "OutGo Member",
+            avatarUrl: sender.avatar_url || null,
+            age: sender.age || 25,
+            distance: sender.location || "Nearby",
+            activityType: sender.activity_type || "Walking & Jogging",
+            pace: sender.pace || "Moderate",
+            preferredTime: sender.preferred_time || "Flexible",
+            message: row.message || "Would love to connect and stay active together!",
+            sentAt: formatTimeAgo(row.created_at),
+            rating: Number(sender.rating) || 5.0,
+            isDb: true,
+          });
+        } else if (row.status === "pending" && row.sender_id === user.id) {
+          const receiver = profileMap[row.receiver_id] || {};
+          sentList.push({
+            id: row.id,
+            senderId: row.sender_id,
+            receiverId: row.receiver_id,
+            name: receiver.name || "OutGo Member",
+            avatarUrl: receiver.avatar_url || null,
+            age: receiver.age || 25,
+            distance: receiver.location || "Nearby",
+            activityType: receiver.activity_type || "Walking & Jogging",
+            pace: receiver.pace || "Moderate",
+            preferredTime: receiver.preferred_time || "Flexible",
+            message: row.message || "",
+            sentAt: formatTimeAgo(row.created_at),
+            rating: Number(receiver.rating) || 5.0,
+            isDb: true,
+          });
+        } else if (row.status === "accepted") {
+          const partnerId = row.sender_id === user.id ? row.receiver_id : row.sender_id;
+          const partner = profileMap[partnerId] || {};
+          activeList.push({
+            id: row.id,
+            partnerId,
+            name: partner.name || "OutGo Member",
+            avatarUrl: partner.avatar_url || null,
+            activityType: partner.activity_type || "Walking & Jogging",
+            pace: partner.pace || "Moderate",
+            preferredTime: partner.preferred_time || "Flexible",
+            nextSession: "Schedule your first session",
+            location: partner.location || "Nearby",
+            rating: Number(partner.rating) || 5.0,
+            sessionsCompleted: Number(partner.completed_pairings) || 0,
+          });
+        }
+      });
+
+      // Merge any local fallback sent requests for community demo cards
+      try {
+        const storedSent = JSON.parse(localStorage.getItem("outgo_user_pairings_sent") || "[]");
+        if (Array.isArray(storedSent) && storedSent.length > 0) {
+          const existingNames = new Set([
+            ...sentList.map((s) => s.name.toLowerCase()),
+            ...activeList.map((a) => a.name.toLowerCase()),
+          ]);
+          storedSent.forEach((item: any) => {
+            if (item.name && !existingNames.has(item.name.toLowerCase())) {
+              sentList.push({ ...item, isDb: false });
+            }
+          });
+        }
+      } catch (e) {
+        console.warn("Could not parse local sent pairings:", e);
+      }
+
+      setRequests(incomingList);
+      setSent(sentList);
+      setPairings(activeList);
+
+      // Automatically open Incoming tab if user has incoming requests and no active pairings yet
+      if (!hasManuallySwitchedTab && incomingList.length > 0 && activeList.length === 0) {
+        setActiveTab("incoming");
+      }
+    } catch (err) {
+      console.warn("Load pairings error:", err);
+    } finally {
+      setIsLoading(false);
     }
-  }, []);
+  }, [hasManuallySwitchedTab]);
 
-  const handleAccept = (request: PairingRequest) => {
-    setRequests(requests.filter((r) => r.id !== request.id));
-    setPairings([
-      ...pairings,
-      {
-        id: request.id,
-        name: request.name,
-        activityType: request.activityType,
-        pace: request.pace,
-        preferredTime: request.preferredTime,
-        nextSession: "Schedule your first session",
-        location: "Not set",
-        rating: request.rating,
-        sessionsCompleted: 0,
-      },
-    ]);
-    setSelectedRequest(null);
-    toast.success(`You're now paired with ${request.name}!`, {
-      description: "Schedule your first session together.",
+  useEffect(() => {
+    loadPairings();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      loadPairings();
     });
-  };
 
-  const handleDecline = (requestId: string) => {
-    setRequests(requests.filter((r) => r.id !== requestId));
-    setSelectedRequest(null);
-    toast.info("Request declined");
-  };
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [loadPairings]);
 
-  const handleCancelRequest = (requestId: string) => {
-    const updated = sent.filter((r) => r.id !== requestId);
-    setSent(updated);
+  const handleAccept = async (request: PairingRequest) => {
     try {
-      const stored = JSON.parse(localStorage.getItem("outgo_user_pairings_sent") || "[]");
-      const filtered = stored.filter((r: any) => r.id !== requestId);
-      localStorage.setItem("outgo_user_pairings_sent", JSON.stringify(filtered));
-    } catch {}
-    toast.info("Request cancelled");
+      if (request.isDb) {
+        const { error } = await supabase
+          .from("pairing_requests")
+          .update({ status: "accepted" })
+          .eq("id", request.id);
+
+        if (error) throw error;
+
+        // Notify the sender that their pairing request was accepted
+        if (request.senderId) {
+          try {
+            const {
+              data: { user },
+            } = await supabase.auth.getUser();
+            const myName =
+              user?.user_metadata?.full_name ||
+              user?.user_metadata?.name ||
+              "Your partner";
+            await supabase.from("notifications").insert({
+              user_id: request.senderId,
+              type: "pairing",
+              title: "Pairing Request Accepted! 🎉",
+              message: `${myName} accepted your pairing request. You are now connected!`,
+              link: "/my-pairings",
+            });
+          } catch {}
+        }
+      }
+
+      toast.success(`You're now paired with ${request.name}!`, {
+        description: "Schedule your first session together.",
+      });
+      await loadPairings();
+      setActiveTab("active");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to accept request.");
+    }
+  };
+
+  const handleDecline = async (requestId: string, isDb?: boolean) => {
+    try {
+      if (isDb) {
+        const { error } = await supabase
+          .from("pairing_requests")
+          .update({ status: "rejected" })
+          .eq("id", requestId);
+
+        if (error) throw error;
+      }
+      toast.info("Request declined");
+      await loadPairings();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to decline request.");
+    }
+  };
+
+  const handleCancelRequest = async (request: PairingRequest) => {
+    try {
+      if (request.isDb) {
+        const { error } = await supabase
+          .from("pairing_requests")
+          .delete()
+          .eq("id", request.id);
+        if (error) throw error;
+      } else {
+        const stored = JSON.parse(localStorage.getItem("outgo_user_pairings_sent") || "[]");
+        const filtered = stored.filter((r: any) => r.id !== request.id);
+        localStorage.setItem("outgo_user_pairings_sent", JSON.stringify(filtered));
+      }
+      toast.info("Request cancelled");
+      await loadPairings();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to cancel request.");
+    }
   };
 
   return (
@@ -179,12 +328,17 @@ const MyPairings = () => {
                 Manage your activity partners and pairing requests
               </p>
             </div>
-            <Link to="/find-partner">
-              <Button className="gap-2">
-                <UserPlus className="h-4 w-4" />
-                Find New Partner
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="icon" onClick={loadPairings} title="Refresh pairings">
+                <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
               </Button>
-            </Link>
+              <Link to="/find-partner">
+                <Button className="gap-2">
+                  <UserPlus className="h-4 w-4" />
+                  Find New Partner
+                </Button>
+              </Link>
+            </div>
           </div>
         </div>
       </section>
@@ -192,7 +346,14 @@ const MyPairings = () => {
       {/* Content */}
       <section className="py-8">
         <div className="container-app">
-          <Tabs defaultValue="active" className="w-full">
+          <Tabs
+            value={activeTab}
+            onValueChange={(val) => {
+              setHasManuallySwitchedTab(true);
+              setActiveTab(val);
+            }}
+            className="w-full"
+          >
             <TabsList className="mb-8">
               <TabsTrigger value="active" className="gap-2">
                 <Users className="h-4 w-4" />
@@ -201,6 +362,9 @@ const MyPairings = () => {
               <TabsTrigger value="incoming" className="gap-2">
                 <UserPlus className="h-4 w-4" />
                 Incoming ({requests.length})
+                {requests.length > 0 && (
+                  <span className="ml-1 w-2 h-2 rounded-full bg-primary animate-pulse" />
+                )}
               </TabsTrigger>
               <TabsTrigger value="sent" className="gap-2">
                 <Clock className="h-4 w-4" />
@@ -213,11 +377,21 @@ const MyPairings = () => {
               {pairings.length === 0 ? (
                 <EmptyState
                   title="No active pairings yet"
-                  description="Find an activity partner to start walking or jogging together!"
+                  description={
+                    requests.length > 0
+                      ? `You have ${requests.length} incoming pairing request${requests.length > 1 ? "s" : ""} waiting for your response!`
+                      : "Find an activity partner to start walking or jogging together!"
+                  }
                   action={
-                    <Link to="/find-partner">
-                      <Button>Find Partners</Button>
-                    </Link>
+                    requests.length > 0 ? (
+                      <Button onClick={() => setActiveTab("incoming")}>
+                        View Incoming Requests ({requests.length})
+                      </Button>
+                    ) : (
+                      <Link to="/find-partner">
+                        <Button>Find Partners</Button>
+                      </Link>
+                    )
                   }
                 />
               ) : (
@@ -231,7 +405,7 @@ const MyPairings = () => {
                     >
                       <div className="flex items-start gap-4 mb-4">
                         <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground text-xl font-bold">
-                          {pairing.name.charAt(0)}
+                          {pairing.name.charAt(0).toUpperCase()}
                         </div>
                         <div className="flex-1">
                           <h3 className="font-semibold text-lg">{pairing.name}</h3>
@@ -242,14 +416,21 @@ const MyPairings = () => {
                             <span>{pairing.sessionsCompleted} sessions</span>
                           </div>
                         </div>
-                        <Button variant="ghost" size="icon">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => {
+                            setSelectedPairing(pairing);
+                            setShowScheduleDialog(true);
+                          }}
+                        >
                           <MessageCircle className="h-4 w-4" />
                         </Button>
                       </div>
 
                       <div className="flex flex-wrap gap-2 mb-4">
                         <Badge variant="outline">{pairing.activityType}</Badge>
-                        <Badge variant="outline">{pairing.pace}</Badge>
+                        <Badge variant="outline" className="capitalize">{pairing.pace}</Badge>
                         <Badge variant="outline">{pairing.preferredTime}</Badge>
                       </div>
 
@@ -288,8 +469,13 @@ const MyPairings = () => {
             <TabsContent value="incoming">
               {requests.length === 0 ? (
                 <EmptyState
-                  title="No pending requests"
+                  title="No pending incoming requests"
                   description="When someone sends you a pairing request, it will appear here."
+                  action={
+                    <Link to="/find-partner">
+                      <Button variant="outline">Browse Partners</Button>
+                    </Link>
+                  }
                 />
               ) : (
                 <div className="space-y-4">
@@ -303,10 +489,10 @@ const MyPairings = () => {
                       <div className="flex flex-col sm:flex-row sm:items-start gap-4">
                         <div className="flex items-start gap-4 flex-1">
                           <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground text-xl font-bold shrink-0">
-                            {request.name.charAt(0)}
+                            {request.name.charAt(0).toUpperCase()}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 mb-1">
+                            <div className="flex items-center gap-2 mb-1 flex-wrap">
                               <h3 className="font-semibold">{request.name}</h3>
                               <span className="text-sm text-muted-foreground">
                                 {request.age} • {request.distance}
@@ -316,18 +502,18 @@ const MyPairings = () => {
                               <Badge variant="outline" className="text-xs">
                                 {request.activityType}
                               </Badge>
-                              <Badge variant="outline" className="text-xs">
+                              <Badge variant="outline" className="text-xs capitalize">
                                 {request.pace}
                               </Badge>
                               <Badge variant="outline" className="text-xs">
                                 {request.preferredTime}
                               </Badge>
                             </div>
-                            <p className="text-sm text-muted-foreground line-clamp-2">
+                            <p className="text-sm text-muted-foreground">
                               "{request.message}"
                             </p>
                             <p className="text-xs text-muted-foreground mt-2">
-                              {request.sentAt}
+                              Received {request.sentAt}
                             </p>
                           </div>
                         </div>
@@ -344,7 +530,7 @@ const MyPairings = () => {
                             variant="outline"
                             size="sm"
                             className="flex-1 sm:flex-none"
-                            onClick={() => handleDecline(request.id)}
+                            onClick={() => handleDecline(request.id, request.isDb)}
                           >
                             <X className="h-4 w-4 mr-1" />
                             Decline
@@ -361,7 +547,7 @@ const MyPairings = () => {
             <TabsContent value="sent">
               {sent.length === 0 ? (
                 <EmptyState
-                  title="No pending requests"
+                  title="No pending sent requests"
                   description="Your sent pairing requests will appear here."
                   action={
                     <Link to="/find-partner">
@@ -381,7 +567,7 @@ const MyPairings = () => {
                       <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                         <div className="flex items-center gap-4 flex-1">
                           <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground font-bold shrink-0">
-                            {request.name.charAt(0)}
+                            {request.name.charAt(0).toUpperCase()}
                           </div>
                           <div>
                             <h3 className="font-semibold">{request.name}</h3>
@@ -395,7 +581,7 @@ const MyPairings = () => {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => handleCancelRequest(request.id)}
+                            onClick={() => handleCancelRequest(request)}
                           >
                             Cancel
                           </Button>
@@ -422,7 +608,7 @@ const MyPairings = () => {
           <div className="py-4 text-center text-muted-foreground">
             <Calendar className="h-12 w-12 mx-auto mb-4 text-primary" />
             <p>Calendar integration coming soon!</p>
-            <p className="text-sm">For now, use the chat to coordinate with your partner.</p>
+            <p className="text-sm">For now, coordinate your meetup in {selectedPairing?.location || "your area"} directly with {selectedPairing?.name}.</p>
           </div>
           <Button onClick={() => setShowScheduleDialog(false)}>Got it</Button>
         </DialogContent>

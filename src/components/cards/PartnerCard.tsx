@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { MapPin, Clock, Zap, Star, MessageCircle, UserPlus, Check, X } from "lucide-react";
+import { MapPin, Clock, Zap, Star, MessageCircle, UserPlus, Check, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,7 +12,8 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { requireCompleteProfile } from "@/utils/profileValidation";
+import { supabase } from "@/integrations/supabase/client";
+import { requireCompleteProfile, getCachedUserProfile } from "@/utils/profileValidation";
 
 interface PartnerCardProps {
   id: string;
@@ -28,7 +29,12 @@ interface PartnerCardProps {
   rating: number;
   completedPairings: number;
   isOnline: boolean;
+  isRealUser?: boolean;
+  initialRequestStatus?: "pending" | "accepted" | null;
 }
+
+const isUuid = (val: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
 const PartnerCard = ({
   id,
@@ -44,19 +50,28 @@ const PartnerCard = ({
   rating,
   completedPairings,
   isOnline,
+  isRealUser,
+  initialRequestStatus = null,
 }: PartnerCardProps) => {
   const [showRequestDialog, setShowRequestDialog] = useState(false);
   const [message, setMessage] = useState("");
-  const [isRequested, setIsRequested] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [requestStatus, setRequestStatus] = useState<"pending" | "accepted" | null>(
+    initialRequestStatus
+  );
 
   useEffect(() => {
+    if (initialRequestStatus) {
+      setRequestStatus(initialRequestStatus);
+      return;
+    }
     try {
       const sent = JSON.parse(localStorage.getItem("outgo_user_pairings_sent") || "[]");
       if (sent.some((item: any) => item.partnerId === id || item.name === name)) {
-        setIsRequested(true);
+        setRequestStatus("pending");
       }
     } catch {}
-  }, [id, name]);
+  }, [id, name, initialRequestStatus]);
 
   const handleOpenRequest = () => {
     requireCompleteProfile("request an activity partner", () => {
@@ -70,41 +85,114 @@ const PartnerCard = ({
     });
   };
 
-  const handleSendRequest = () => {
-    setIsRequested(true);
-    setShowRequestDialog(false);
+  const handleSendRequest = async () => {
+    const trimmedMessage =
+      message.trim() ||
+      `Hi ${name}! I saw your profile on OutGo and would love to pair up for ${activityType.toLowerCase()}.`;
 
+    setIsSending(true);
     try {
-      const newRequest = {
-        id: `req-${Date.now()}`,
-        partnerId: id,
-        name,
-        age,
-        distance,
-        activityType,
-        pace,
-        preferredTime,
-        message: message.trim() || `Hi ${name}! I saw your profile and would love to pair up for ${activityType.toLowerCase()}.`,
-        sentAt: "Just now",
-        rating,
-      };
-      const existing = JSON.parse(localStorage.getItem("outgo_user_pairings_sent") || "[]");
-      localStorage.setItem("outgo_user_pairings_sent", JSON.stringify([newRequest, ...existing]));
-    } catch (e) {
-      console.warn("Storage warning:", e);
-    }
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-    setMessage("");
-    toast.success(`Pairing request sent to ${name}!`, {
-      description: "You'll be notified when they accept. You can track this in My Pairings.",
-    });
+      if (user && isUuid(id)) {
+        if (user.id === id) {
+          toast.error("You cannot send a pairing request to yourself.");
+          setIsSending(false);
+          return;
+        }
+
+        // Ensure sender has a row in public.profiles so foreign key constraint succeeds
+        const cached = getCachedUserProfile(user.id);
+        const meta = user.user_metadata || {};
+        try {
+          const { data: existingSelf } = await supabase
+            .from("profiles")
+            .select("id")
+            .eq("id", user.id)
+            .maybeSingle();
+
+          if (!existingSelf) {
+            await supabase.from("profiles").insert({
+              id: user.id,
+              name: meta.full_name || meta.name || cached?.name || user.email?.split("@")[0] || "OutGo User",
+              email: user.email,
+              location: meta.location || cached?.location || "",
+              bio: meta.bio || cached?.bio || "",
+              interests: meta.interests || cached?.interests || [],
+            });
+          }
+        } catch (profileEnsureErr) {
+          console.warn("Profile ensure check warning:", profileEnsureErr);
+        }
+
+        // Prevent duplicate pending requests
+        const { data: existingReq } = await supabase
+          .from("pairing_requests")
+          .select("id, status")
+          .eq("sender_id", user.id)
+          .eq("receiver_id", id)
+          .in("status", ["pending", "accepted"])
+          .maybeSingle();
+
+        if (existingReq) {
+          setRequestStatus(existingReq.status === "accepted" ? "accepted" : "pending");
+          setShowRequestDialog(false);
+          toast.info(`You already have a ${existingReq.status} pairing with ${name}.`);
+          setIsSending(false);
+          return;
+        }
+
+        // Insert real pairing request into Supabase (trigger automatically notifies receiver)
+        const { error: insertErr } = await supabase.from("pairing_requests").insert({
+          sender_id: user.id,
+          receiver_id: id,
+          message: trimmedMessage,
+          status: "pending",
+        });
+
+        if (insertErr) {
+          throw new Error(insertErr.message || "Could not send pairing request.");
+        }
+      } else {
+        // Community fallback card persistence
+        const newRequest = {
+          id: `req-${Date.now()}`,
+          partnerId: id,
+          name,
+          age,
+          distance,
+          activityType,
+          pace,
+          preferredTime,
+          message: trimmedMessage,
+          sentAt: "Just now",
+          rating,
+        };
+        const existing = JSON.parse(localStorage.getItem("outgo_user_pairings_sent") || "[]");
+        localStorage.setItem("outgo_user_pairings_sent", JSON.stringify([newRequest, ...existing]));
+      }
+
+      setRequestStatus("pending");
+      setShowRequestDialog(false);
+      setMessage("");
+      toast.success(`Pairing request sent to ${name}!`, {
+        description: `${name} will receive your request in their My Pairings inbox.`,
+      });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to send pairing request. Please try again.");
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const paceColors: Record<string, string> = {
-    Leisurely: "bg-secondary/10 text-secondary border-secondary/20",
-    Moderate: "bg-accent/20 text-accent-foreground border-accent/30",
-    Fast: "bg-destructive/10 text-destructive border-destructive/20",
+    leisurely: "bg-secondary/10 text-secondary border-secondary/20",
+    moderate: "bg-accent/20 text-accent-foreground border-accent/30",
+    fast: "bg-destructive/10 text-destructive border-destructive/20",
   };
+  const paceColorClass = paceColors[pace.toLowerCase()] || paceColors.moderate;
 
   return (
     <>
@@ -112,32 +200,48 @@ const PartnerCard = ({
         whileHover={{ y: -4 }}
         className="card-elevated p-6 relative overflow-hidden group"
       >
-        {/* Online Indicator */}
-        {isOnline && (
-          <div className="absolute top-4 right-4 flex items-center gap-1.5">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-secondary"></span>
+        {/* Online Indicator & Verified Member Badge */}
+        <div className="absolute top-4 right-4 flex items-center gap-2">
+          {isRealUser && (
+            <span className="text-[10px] font-semibold bg-primary/10 text-primary px-2 py-0.5 rounded-full border border-primary/20">
+              Member
             </span>
-            <span className="text-xs text-secondary font-medium">Online</span>
-          </div>
-        )}
+          )}
+          {isOnline && (
+            <div className="flex items-center gap-1.5">
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-secondary"></span>
+              </span>
+              <span className="text-xs text-secondary font-medium">Online</span>
+            </div>
+          )}
+        </div>
 
         {/* Avatar & Basic Info */}
-        <div className="flex items-start gap-4 mb-4">
-          <div className="relative">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground text-xl font-bold">
-              {name.charAt(0)}
-            </div>
+        <div className="flex items-start gap-4 mb-4 pr-16">
+          <div className="relative shrink-0">
+            {avatar ? (
+              <img
+                src={avatar}
+                alt={name}
+                className="w-16 h-16 rounded-2xl object-cover"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground text-xl font-bold">
+                {name.charAt(0).toUpperCase()}
+              </div>
+            )}
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="font-semibold text-lg truncate">{name}</h3>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <span>{age} years old</span>
               <span>•</span>
-              <div className="flex items-center gap-1">
-                <MapPin className="h-3.5 w-3.5" />
-                <span>{distance}</span>
+              <div className="flex items-center gap-1 min-w-0">
+                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{distance}</span>
               </div>
             </div>
             <div className="flex items-center gap-1 mt-1">
@@ -155,7 +259,7 @@ const PartnerCard = ({
           <Badge variant="outline" className="bg-primary/5 border-primary/20 text-primary">
             {activityType}
           </Badge>
-          <Badge variant="outline" className={paceColors[pace]}>
+          <Badge variant="outline" className={paceColorClass}>
             <Zap className="h-3 w-3 mr-1" />
             {pace}
           </Badge>
@@ -182,7 +286,12 @@ const PartnerCard = ({
 
         {/* Actions */}
         <div className="flex gap-2">
-          {isRequested ? (
+          {requestStatus === "accepted" ? (
+            <Button variant="outline" className="flex-1 text-primary border-primary/30" disabled>
+              <Check className="h-4 w-4 mr-2" />
+              Paired
+            </Button>
+          ) : requestStatus === "pending" ? (
             <Button variant="outline" className="flex-1 text-secondary" disabled>
               <Check className="h-4 w-4 mr-2" />
               Request Sent
@@ -210,9 +319,13 @@ const PartnerCard = ({
           </DialogHeader>
           <div className="space-y-4 pt-4">
             <div className="flex items-center gap-4 p-4 bg-muted rounded-xl">
-              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground font-bold">
-                {name.charAt(0)}
-              </div>
+              {avatar ? (
+                <img src={avatar} alt={name} className="w-12 h-12 rounded-xl object-cover" />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground font-bold">
+                  {name.charAt(0).toUpperCase()}
+                </div>
+              )}
               <div>
                 <p className="font-medium">{name}</p>
                 <p className="text-sm text-muted-foreground">
@@ -221,17 +334,29 @@ const PartnerCard = ({
               </div>
             </div>
             <Textarea
-              placeholder="Hi! I noticed we both enjoy morning walks. I'd love to be your walking buddy..."
+              placeholder="Hi! I noticed we both enjoy staying active. I'd love to be your workout buddy..."
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               rows={4}
             />
             <div className="flex gap-3">
-              <Button variant="outline" className="flex-1" onClick={() => setShowRequestDialog(false)}>
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => setShowRequestDialog(false)}
+                disabled={isSending}
+              >
                 Cancel
               </Button>
-              <Button className="flex-1" onClick={handleSendRequest}>
-                Send Request
+              <Button className="flex-1 gap-2" onClick={handleSendRequest} disabled={isSending}>
+                {isSending ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    Sending...
+                  </>
+                ) : (
+                  "Send Request"
+                )}
               </Button>
             </div>
           </div>

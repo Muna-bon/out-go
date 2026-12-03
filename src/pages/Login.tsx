@@ -34,9 +34,18 @@ const Login = () => {
   const navigate = useNavigate();
 
   const isVerifiedFromUrl = searchParams.get("verified") === "true";
+  const isResetSuccess = searchParams.get("reset_success") === "true";
+  const isRecoveryRedirect =
+    searchParams.get("reset") === "true" ||
+    window.location.hash.includes("type=recovery");
 
   // Check if user is already authenticated or if redirected from email link token
   useEffect(() => {
+    if (isRecoveryRedirect) {
+      navigate(`/reset-password${window.location.search}${window.location.hash}`, { replace: true });
+      return;
+    }
+
     const checkSession = async () => {
       const {
         data: { session },
@@ -53,6 +62,10 @@ const Login = () => {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") {
+        navigate(`/reset-password${window.location.search}${window.location.hash}`, { replace: true });
+        return;
+      }
       if ((event === "SIGNED_IN" || event === "USER_UPDATED") && session) {
         toast.success("Signed in successfully!");
         navigate("/profile?prompt_update=true");
@@ -62,7 +75,7 @@ const Login = () => {
     return () => {
       subscription.unsubscribe();
     };
-  }, [navigate]);
+  }, [navigate, isRecoveryRedirect]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -186,6 +199,25 @@ const Login = () => {
                 </p>
                 <p className="text-emerald-700 dark:text-emerald-300/90 text-xs mt-1">
                   Your account is activated. Please sign in below to finish setting up and personalizing your profile.
+                </p>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Password Reset Complete Notification */}
+          {isResetSuccess && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="mb-6 p-4 bg-primary/10 border border-primary/30 rounded-2xl flex items-start gap-3 text-foreground"
+            >
+              <CheckCircle2 className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+              <div className="text-sm">
+                <p className="font-semibold">
+                  Password Updated Successfully!
+                </p>
+                <p className="text-muted-foreground text-xs mt-1">
+                  Please sign in below using your new password.
                 </p>
               </div>
             </motion.div>

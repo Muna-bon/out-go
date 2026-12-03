@@ -15,6 +15,8 @@ import VendorDashboard from "./pages/VendorDashboard";
 import CreateActivity from "./pages/CreateActivity";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import Profile from "./pages/Profile";
 import FindPartner from "./pages/FindPartner";
 import MyPairings from "./pages/MyPairings";
@@ -50,13 +52,18 @@ const App = () => (
               <Route path="/create" element={<CreateActivity />} />
               <Route path="/login" element={<Login />} />
               <Route path="/signup" element={<Signup />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/update-password" element={<ResetPassword />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/find-partner" element={<FindPartner />} />
               <Route path="/my-pairings" element={<MyPairings />} />
               <Route path="/my-activities" element={<MyActivities />} />
               <Route path="/how-it-works" element={<HowItWorks />} />
               <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+              <Route path="/privacy" element={<PrivacyPolicy />} />
               <Route path="/terms-of-service" element={<TermsOfService />} />
+              <Route path="/terms" element={<TermsOfService />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/settings/notifications" element={<Settings />} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}

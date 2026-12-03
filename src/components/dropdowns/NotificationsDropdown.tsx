@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
+import { formatDistanceToNow } from "date-fns";
 
 export interface NotificationItem {
   id: string;
@@ -19,6 +20,7 @@ export interface NotificationItem {
   time: string;
   read: boolean;
   link?: string;
+  isDb?: boolean;
 }
 
 interface NotificationsDropdownProps {
@@ -64,70 +66,99 @@ export const NotificationsDropdown: React.FC<NotificationsDropdownProps> = ({ us
       return;
     }
 
-    // Default rich in-app notification prompts configured for every user
-    const defaultNotifs: NotificationItem[] = [
-      {
-        id: "profile-completion-prompt",
-        type: "system",
-        title: "Complete Your Profile 🌟",
-        message: "Add your bio, fitness level, and favorite sports to unlock tailored partner recommendations.",
-        time: "Just now",
-        read: false,
-        link: "/profile?prompt_update=true",
-      },
-      {
-        id: "city-activity-prompt",
-        type: "activity",
-        title: `Activities in ${cityLabel} 📍`,
-        message: `Discover group runs, outdoor yoga, and cycling sessions happening near ${cityLabel}.`,
-        time: "15 min ago",
-        read: false,
-        link: "/discover",
-      },
-      {
-        id: "partner-match-prompt",
-        type: "pairing",
-        title: "New Partner Match Available 🤝",
-        message: "Active members near you share your workout schedule and are looking for activity buddies.",
-        time: "1 hour ago",
-        read: false,
-        link: "/find-partner",
-      },
-      {
-        id: "upcoming-activity-prompt",
-        type: "reminder",
-        title: "Upcoming Activity Tomorrow ⏰",
-        message: "Morning Run Club starts tomorrow at 7:00 AM. Don't forget your gear!",
-        time: "Yesterday",
-        read: true,
-        link: "/my-activities",
-      },
-    ];
+    const loadAllNotifications = async () => {
+      // 1. Default helpful prompts
+      let localList: NotificationItem[] = [
+        {
+          id: "profile-completion-prompt",
+          type: "system",
+          title: "Complete Your Profile 🌟",
+          message: "Add your bio, fitness level, and favorite sports to unlock tailored partner recommendations.",
+          time: "Just now",
+          read: false,
+          link: "/profile?prompt_update=true",
+        },
+        {
+          id: "city-activity-prompt",
+          type: "activity",
+          title: `Activities in ${cityLabel} 📍`,
+          message: `Discover group runs, outdoor yoga, and cycling sessions happening near ${cityLabel}.`,
+          time: "15 min ago",
+          read: false,
+          link: "/discover",
+        },
+        {
+          id: "partner-match-prompt",
+          type: "pairing",
+          title: "New Partner Match Available 🤝",
+          message: "Active members near you share your workout schedule and are looking for activity buddies.",
+          time: "1 hour ago",
+          read: false,
+          link: "/find-partner",
+        },
+      ];
 
-    if (storageKey) {
-      try {
-        const stored = localStorage.getItem(storageKey);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed)) {
-            setNotifications(parsed);
-            return;
+      if (storageKey) {
+        try {
+          const stored = localStorage.getItem(storageKey);
+          if (stored) {
+            const parsed = JSON.parse(stored);
+            if (Array.isArray(parsed)) {
+              localList = parsed.filter((item: any) => !item.isDb);
+            }
           }
+        } catch (e) {
+          console.warn("Failed to load notifications from storage", e);
         }
-      } catch (e) {
-        console.warn("Failed to load notifications from storage", e);
       }
-    }
 
-    setNotifications(defaultNotifs);
-  }, [currentUser, cityLabel, storageKey]);
+      // 2. Fetch real Supabase notifications (pairing invites, acceptances, etc.)
+      let dbNotifs: NotificationItem[] = [];
+      try {
+        const { data: rows } = await supabase
+          .from("notifications")
+          .select("*")
+          .eq("user_id", currentUser.id)
+          .order("created_at", { ascending: false })
+          .limit(20);
 
-  // Save changes to storage
+        if (Array.isArray(rows)) {
+          dbNotifs = rows.map((row: any) => {
+            let timeStr = "Just now";
+            if (row.created_at) {
+              try {
+                timeStr = formatDistanceToNow(new Date(row.created_at), { addSuffix: true });
+              } catch {}
+            }
+            return {
+              id: row.id,
+              type: (row.type as NotificationItem["type"]) || "system",
+              title: row.title || "Notification",
+              message: row.message || "",
+              time: timeStr,
+              read: Boolean(row.read),
+              link: row.link || "/my-pairings",
+              isDb: true,
+            };
+          });
+        }
+      } catch (err) {
+        console.warn("DB notifications warning:", err);
+      }
+
+      setNotifications([...dbNotifs, ...localList]);
+    };
+
+    loadAllNotifications();
+  }, [currentUser, cityLabel, storageKey, open]);
+
+  // Save changes to storage (local items only; DB items update in Supabase)
   const persistNotifications = (updated: NotificationItem[]) => {
     setNotifications(updated);
     if (storageKey) {
       try {
-        localStorage.setItem(storageKey, JSON.stringify(updated));
+        const localOnly = updated.filter((n) => !n.isDb);
+        localStorage.setItem(storageKey, JSON.stringify(localOnly));
       } catch (e) {
         console.warn("Failed to persist notifications", e);
       }
@@ -141,19 +172,39 @@ export const NotificationsDropdown: React.FC<NotificationsDropdownProps> = ({ us
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
-  const markAsRead = (id: string) => {
+  const markAsRead = async (id: string) => {
+    const target = notifications.find((n) => n.id === id);
     const updated = notifications.map((n) => (n.id === id ? { ...n, read: true } : n));
     persistNotifications(updated);
+    if (target?.isDb) {
+      try {
+        await supabase.from("notifications").update({ read: true }).eq("id", id);
+      } catch {}
+    }
   };
 
-  const markAllAsRead = () => {
+  const markAllAsRead = async () => {
     const updated = notifications.map((n) => ({ ...n, read: true }));
     persistNotifications(updated);
+    if (currentUser?.id) {
+      try {
+        await supabase
+          .from("notifications")
+          .update({ read: true })
+          .eq("user_id", currentUser.id);
+      } catch {}
+    }
   };
 
-  const removeNotification = (id: string) => {
+  const removeNotification = async (id: string) => {
+    const target = notifications.find((n) => n.id === id);
     const updated = notifications.filter((n) => n.id !== id);
     persistNotifications(updated);
+    if (target?.isDb) {
+      try {
+        await supabase.from("notifications").update({ read: true }).eq("id", id);
+      } catch {}
+    }
   };
 
   const getIcon = (type: NotificationItem["type"]) => {

@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { MapPin, Filter, Users, Clock, Footprints, Search, Zap, RefreshCw, Sparkles, HeartHandshake } from "lucide-react";
+import { MapPin, Users, Clock, Footprints, Search, Zap, RefreshCw } from "lucide-react";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,38 +15,27 @@ import {
 import PartnerCard from "@/components/cards/PartnerCard";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
+import { getCachedUserProfile } from "@/utils/profileValidation";
 
-const basePartners = [
-  {
-    id: "partner-munah-doe",
-    name: "Munah Doe",
-    avatar: null,
-    age: 25,
-    distance: "0.2 miles",
-    activityType: "Walking & Jogging",
-    preferredTime: "Morning",
-    pace: "Moderate",
-    bio: "Passionate morning walker and jogger! Looking for an upbeat, reliable partner to hit the trails, build consistency, and keep each other motivated.",
-    interests: ["Morning jogs", "Scenic trails", "Healthy lifestyle", "Coffee after"],
-    rating: 5.0,
-    completedPairings: 38,
-    isOnline: true,
-  },
-  {
-    id: "partner-maimuna-hussaini",
-    name: "Maimuna Hussaini",
-    avatar: null,
-    age: 26,
-    distance: "0.2 miles",
-    activityType: "Walking & Jogging",
-    preferredTime: "Morning",
-    pace: "Moderate",
-    bio: "Fitness and wellness enthusiast passionate about daily walks and healthy habits. Excited to meet a committed workout partner nearby!",
-    interests: ["Daily walking", "Cardio fitness", "Outdoor trails", "Health & Wellness"],
-    rating: 5.0,
-    completedPairings: 45,
-    isOnline: true,
-  },
+interface PartnerItem {
+  id: string;
+  name: string;
+  avatar: string | null;
+  age: number;
+  distance: string;
+  location?: string | null;
+  activityType: string;
+  preferredTime: string;
+  pace: string;
+  bio: string;
+  interests: string[];
+  rating: number;
+  completedPairings: number;
+  isOnline: boolean;
+  isRealUser?: boolean;
+}
+
+const fallbackCommunityPartners: PartnerItem[] = [
   {
     id: "1",
     name: "Sarah Johnson",
@@ -61,6 +50,7 @@ const basePartners = [
     rating: 4.8,
     completedPairings: 24,
     isOnline: true,
+    isRealUser: false,
   },
   {
     id: "2",
@@ -76,6 +66,7 @@ const basePartners = [
     rating: 4.9,
     completedPairings: 56,
     isOnline: true,
+    isRealUser: false,
   },
   {
     id: "3",
@@ -91,6 +82,7 @@ const basePartners = [
     rating: 4.7,
     completedPairings: 12,
     isOnline: false,
+    isRealUser: false,
   },
   {
     id: "4",
@@ -106,6 +98,7 @@ const basePartners = [
     rating: 4.6,
     completedPairings: 18,
     isOnline: true,
+    isRealUser: false,
   },
   {
     id: "5",
@@ -121,6 +114,7 @@ const basePartners = [
     rating: 4.9,
     completedPairings: 42,
     isOnline: false,
+    isRealUser: false,
   },
   {
     id: "6",
@@ -136,8 +130,15 @@ const basePartners = [
     rating: 5.0,
     completedPairings: 89,
     isOnline: true,
+    isRealUser: false,
   },
 ];
+
+const capitalizePace = (pace?: string | null): string => {
+  if (!pace || !pace.trim()) return "Moderate";
+  const cleaned = pace.trim().toLowerCase();
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+};
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -155,51 +156,184 @@ const itemVariants = {
 const FindPartner = () => {
   const { location: userCity, isLocating, detectLocation } = useUserLocation();
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const [myProfileName, setMyProfileName] = useState<string>("");
+  const [realPartners, setRealPartners] = useState<PartnerItem[]>([]);
+  const [sentRequestIds, setSentRequestIds] = useState<Record<string, "pending" | "accepted">>({});
+  const [isLoadingPartners, setIsLoadingPartners] = useState(true);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [activityFilter, setActivityFilter] = useState("all");
   const [paceFilter, setPaceFilter] = useState("all");
   const [timeFilter, setTimeFilter] = useState("all");
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      setCurrentUser(user);
+    let isMounted = true;
+
+    const loadData = async () => {
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!isMounted) return;
+        setCurrentUser(user || null);
+
+        // Fetch all real profiles from Supabase
+        const { data: profilesData, error: profilesError } = await supabase
+          .from("profiles")
+          .select("*")
+          .order("updated_at", { ascending: false });
+
+        if (!profilesError && Array.isArray(profilesData) && isMounted) {
+          // Determine current user's name across DB, metadata, and local cache
+          const myRow = user ? profilesData.find((p: any) => p.id === user.id) : null;
+          const cached = getCachedUserProfile(user?.id);
+          const resolvedMyName = (
+            myRow?.name ||
+            user?.user_metadata?.full_name ||
+            user?.user_metadata?.name ||
+            cached?.name ||
+            ""
+          ).trim();
+          setMyProfileName(resolvedMyName);
+
+          const mappedReal: PartnerItem[] = profilesData
+            .filter((row: any) => row.name && row.name.trim().length > 0)
+            .map((row: any) => {
+              const rowLoc = (row.location || "").trim();
+              const isSameCity =
+                rowLoc &&
+                userCity &&
+                userCity !== "Detecting location..." &&
+                rowLoc.toLowerCase() === userCity.toLowerCase();
+
+              return {
+                id: row.id,
+                name: row.name.trim(),
+                avatar: row.avatar_url || null,
+                age: row.age || 25,
+                distance: isSameCity ? `Nearby (${rowLoc})` : rowLoc || "Active nearby",
+                location: rowLoc,
+                activityType: row.activity_type
+                  ? row.activity_type.charAt(0).toUpperCase() + row.activity_type.slice(1)
+                  : "Walking & Jogging",
+                preferredTime: row.preferred_time || "Flexible",
+                pace: capitalizePace(row.pace),
+                bio:
+                  row.bio && row.bio.trim().length > 0
+                    ? row.bio.trim()
+                    : "Active OutGo member nearby looking for a consistent workout and walking partner.",
+                interests:
+                  Array.isArray(row.interests) && row.interests.length > 0
+                    ? row.interests
+                    : ["Walking & Jogging", "Wellness"],
+                rating: Number(row.rating) || 5.0,
+                completedPairings: Number(row.completed_pairings) || 0,
+                isOnline: true,
+                isRealUser: true,
+              };
+            });
+
+          setRealPartners(mappedReal);
+        }
+
+        // Load existing pairing requests sent by current user
+        if (user) {
+          const { data: sentRows } = await supabase
+            .from("pairing_requests")
+            .select("receiver_id, status")
+            .eq("sender_id", user.id)
+            .in("status", ["pending", "accepted"]);
+
+          if (Array.isArray(sentRows) && isMounted) {
+            const map: Record<string, "pending" | "accepted"> = {};
+            sentRows.forEach((r: any) => {
+              map[r.receiver_id] = r.status === "accepted" ? "accepted" : "pending";
+            });
+            setSentRequestIds(map);
+          }
+        }
+      } catch (err) {
+        console.warn("Error loading partners:", err);
+      } finally {
+        if (isMounted) setIsLoadingPartners(false);
+      }
+    };
+
+    loadData();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      loadData();
     });
-  }, []);
 
-  const userIdentifier = (
-    currentUser?.user_metadata?.full_name ||
-    currentUser?.user_metadata?.name ||
-    currentUser?.email ||
-    ""
-  ).toLowerCase();
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
+  }, [userCity]);
 
-  const isMaimuna = userIdentifier.includes("maimuna");
-  const isMunah = userIdentifier.includes("munah");
+  const combinedPartners = useMemo(() => {
+    const userEmail = (currentUser?.email || "").toLowerCase();
+    const cachedName = (getCachedUserProfile(currentUser?.id)?.name || "").toLowerCase();
+    const metaName = (
+      currentUser?.user_metadata?.full_name ||
+      currentUser?.user_metadata?.name ||
+      ""
+    ).toLowerCase();
+    const normalizedSelfNames = new Set(
+      [myProfileName.toLowerCase(), cachedName, metaName].filter(Boolean)
+    );
 
-  // Filter out self so user doesn't match with themselves
-  const eligiblePartners = basePartners.filter((p) => {
-    if (isMaimuna && p.id === "partner-maimuna-hussaini") return false;
-    if (isMunah && p.id === "partner-munah-doe") return false;
-    return true;
-  });
+    const isSelfPartner = (partner: PartnerItem): boolean => {
+      if (currentUser?.id && partner.id === currentUser.id) return true;
+      const pName = partner.name.trim().toLowerCase();
+      if (normalizedSelfNames.has(pName)) return true;
 
-  const filteredPartners = eligiblePartners.filter((partner) => {
+      // Extra email-based safeguard if metadata/name wasn't synced yet
+      if (userEmail && pName === "munah doe" && (userEmail.includes("munah") || (userEmail.includes("muna") && userEmail.includes("doe")))) {
+        return true;
+      }
+      if (userEmail && pName === "maimuna hussaini" && userEmail.includes("maimuna")) {
+        return true;
+      }
+      return false;
+    };
+
+    // Exclude self from real database users
+    const filteredReal = realPartners.filter((p) => !isSelfPartner(p));
+
+    // Exclude duplicates and self from fallback community partners
+    const realNamesSet = new Set(realPartners.map((p) => p.name.trim().toLowerCase()));
+    const filteredFallback = fallbackCommunityPartners.filter(
+      (p) => !realNamesSet.has(p.name.trim().toLowerCase()) && !isSelfPartner(p)
+    );
+
+    return [...filteredReal, ...filteredFallback];
+  }, [realPartners, currentUser, myProfileName]);
+
+  const filteredPartners = combinedPartners.filter((partner) => {
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
       !q ||
       partner.name.toLowerCase().includes(q) ||
       partner.bio.toLowerCase().includes(q) ||
+      (partner.location || "").toLowerCase().includes(q) ||
       partner.interests.some((i) => i.toLowerCase().includes(q));
 
     const matchesActivity =
       activityFilter === "all" ||
-      partner.activityType.toLowerCase().includes(activityFilter);
+      partner.activityType.toLowerCase().includes(activityFilter) ||
+      partner.interests.some((i) => i.toLowerCase().includes(activityFilter));
 
     const matchesPace =
       paceFilter === "all" || partner.pace.toLowerCase() === paceFilter;
 
     const matchesTime =
-      timeFilter === "all" || partner.preferredTime.toLowerCase() === timeFilter;
+      timeFilter === "all" ||
+      partner.preferredTime.toLowerCase().includes(timeFilter) ||
+      partner.preferredTime.toLowerCase() === "flexible";
 
     return matchesSearch && matchesActivity && matchesPace && matchesTime;
   });
@@ -222,7 +356,7 @@ const FindPartner = () => {
               Never Walk Alone
             </h1>
             <p className="text-lg text-primary-foreground/80 mb-8">
-              Connect with people nearby who share your passion for walking and jogging. 
+              Connect with people nearby who share your passion for walking and jogging.
               Find the perfect partner based on pace, schedule, and interests.
             </p>
 
@@ -275,7 +409,7 @@ const FindPartner = () => {
             <div className="relative flex-1 w-full">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
               <Input
-                placeholder="Search by name (e.g., Munah Doe, Maimuna), bio, or interests..."
+                placeholder="Search by name, city, bio, or interests..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-10 h-12"
@@ -293,6 +427,7 @@ const FindPartner = () => {
                   <SelectItem value="all">All Activities</SelectItem>
                   <SelectItem value="walking">Walking</SelectItem>
                   <SelectItem value="jogging">Jogging</SelectItem>
+                  <SelectItem value="fitness">Fitness</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -363,7 +498,7 @@ const FindPartner = () => {
         <div className="container-app">
           <div className="flex items-center justify-between mb-8">
             <h2 className="text-xl font-semibold">
-              {filteredPartners.length} partners near you
+              {isLoadingPartners ? "Finding partners..." : `${filteredPartners.length} partners near you`}
             </h2>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <MapPin className="h-4 w-4" />
@@ -380,13 +515,16 @@ const FindPartner = () => {
             <AnimatePresence>
               {filteredPartners.map((partner) => (
                 <motion.div key={partner.id} variants={itemVariants} layout>
-                  <PartnerCard {...partner} />
+                  <PartnerCard
+                    {...partner}
+                    initialRequestStatus={sentRequestIds[partner.id] || null}
+                  />
                 </motion.div>
               ))}
             </AnimatePresence>
           </motion.div>
 
-          {filteredPartners.length === 0 && (
+          {!isLoadingPartners && filteredPartners.length === 0 && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
