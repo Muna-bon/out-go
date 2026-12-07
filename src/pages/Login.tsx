@@ -20,6 +20,11 @@ import { Separator } from "@/components/ui/separator";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import Logo from "@/components/brand/Logo";
+import {
+  isProfileComplete,
+  getCachedUserProfile,
+  mergeUserProfile,
+} from "@/utils/profileValidation";
 
 const Login = () => {
   const [showPassword, setShowPassword] = useState(false);
@@ -39,6 +44,39 @@ const Login = () => {
     searchParams.get("reset") === "true" ||
     window.location.hash.includes("type=recovery");
 
+  const getPostLoginTarget = async (user: any): Promise<string> => {
+    if (!user) return "/profile";
+    const cached = getCachedUserProfile(user.id);
+    const merged = mergeUserProfile(user, cached);
+    if (isProfileComplete(merged)) return "/profile";
+
+    try {
+      const { data: dbProfile } = await supabase
+        .from("profiles")
+        .select("name, location, bio, interests, preferred_time")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (dbProfile) {
+        const dbComplete = isProfileComplete({
+          name: dbProfile.name || merged.name,
+          location: dbProfile.location || merged.location,
+          bio: dbProfile.bio || merged.bio,
+          interests:
+            Array.isArray(dbProfile.interests) && dbProfile.interests.length > 0
+              ? dbProfile.interests
+              : merged.interests,
+          availability: dbProfile.preferred_time
+            ? dbProfile.preferred_time.split(",").map((s: string) => s.trim()).filter(Boolean)
+            : merged.availability,
+        });
+        if (dbComplete) return "/profile";
+      }
+    } catch {}
+
+    return "/profile?prompt_update=true";
+  };
+
   // Check if user is already authenticated or if redirected from email link token
   useEffect(() => {
     if (isRecoveryRedirect) {
@@ -50,9 +88,9 @@ const Login = () => {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (session) {
-        // If already logged in (e.g. from magic link/confirmation link token), redirect to profile with update prompt
-        navigate("/profile?prompt_update=true");
+      if (session?.user) {
+        const target = await getPostLoginTarget(session.user);
+        navigate(target);
       }
     };
 
@@ -61,14 +99,15 @@ const Login = () => {
     // Listen for auth state changes
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (event === "PASSWORD_RECOVERY") {
         navigate(`/reset-password${window.location.search}${window.location.hash}`, { replace: true });
         return;
       }
-      if ((event === "SIGNED_IN" || event === "USER_UPDATED") && session) {
+      if ((event === "SIGNED_IN" || event === "USER_UPDATED") && session?.user) {
         toast.success("Signed in successfully!");
-        navigate("/profile?prompt_update=true");
+        const target = await getPostLoginTarget(session.user);
+        navigate(target);
       }
     });
 
@@ -104,10 +143,10 @@ const Login = () => {
         return;
       }
 
-      if (data?.session) {
+      if (data?.session?.user) {
         toast.success("Welcome back!");
-        // Direct to profile and prompt user to update/review profile
-        navigate("/profile?prompt_update=true");
+        const target = await getPostLoginTarget(data.session.user);
+        navigate(target);
       }
     } catch (err: any) {
       const msg = err?.message || "Login failed. Please check your credentials.";

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
+import { isProfileComplete, getCachedUserProfile, mergeUserProfile } from "@/utils/profileValidation";
 import { formatDistanceToNow } from "date-fns";
 
 export interface NotificationItem {
@@ -67,17 +68,24 @@ export const NotificationsDropdown: React.FC<NotificationsDropdownProps> = ({ us
     }
 
     const loadAllNotifications = async () => {
-      // 1. Default helpful prompts
+      const cached = getCachedUserProfile(currentUser.id);
+      const profileComplete = isProfileComplete(mergeUserProfile(currentUser, cached));
+
+      // 1. Default helpful prompts (omit profile-completion prompt once completed)
       let localList: NotificationItem[] = [
-        {
-          id: "profile-completion-prompt",
-          type: "system",
-          title: "Complete Your Profile 🌟",
-          message: "Add your bio, fitness level, and favorite sports to unlock tailored partner recommendations.",
-          time: "Just now",
-          read: false,
-          link: "/profile?prompt_update=true",
-        },
+        ...(!profileComplete
+          ? [
+              {
+                id: "profile-completion-prompt",
+                type: "system" as const,
+                title: "Complete Your Profile 🌟",
+                message: "Add your bio, location, and favorite activities to unlock partner pairing.",
+                time: "Just now",
+                read: false,
+                link: "/profile?prompt_update=true",
+              },
+            ]
+          : []),
         {
           id: "city-activity-prompt",
           type: "activity",
@@ -90,8 +98,8 @@ export const NotificationsDropdown: React.FC<NotificationsDropdownProps> = ({ us
         {
           id: "partner-match-prompt",
           type: "pairing",
-          title: "New Partner Match Available 🤝",
-          message: "Active members near you share your workout schedule and are looking for activity buddies.",
+          title: "Explore Active Partners 🤝",
+          message: "Browse real members nearby and send a pairing invite or message.",
           time: "1 hour ago",
           read: false,
           link: "/find-partner",
@@ -104,7 +112,9 @@ export const NotificationsDropdown: React.FC<NotificationsDropdownProps> = ({ us
           if (stored) {
             const parsed = JSON.parse(stored);
             if (Array.isArray(parsed)) {
-              localList = parsed.filter((item: any) => !item.isDb);
+              localList = parsed.filter(
+                (item: any) => !item.isDb && !(profileComplete && item.id === "profile-completion-prompt")
+              );
             }
           }
         } catch (e) {

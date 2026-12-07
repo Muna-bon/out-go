@@ -32,7 +32,7 @@ const activitiesData: Record<string, {
     id: "1", title: "Sunrise Yoga in Central Park", category: "Wellness", image: yogaImage,
     location: "Central Park, New York", address: "Central Park West, New York, NY 10024",
     date: "January 25, 2026", time: "6:30 AM", duration: "1.5 hours", participants: 18, maxParticipants: 25,
-    organizer: { name: "Sarah Mitchell", rating: 4.9, activitiesHosted: 127 },
+    organizer: { name: "Wellness Collective", rating: 4.9, activitiesHosted: 127 },
     description: "Start your day with an invigorating sunrise yoga session in the heart of Central Park. This all-levels class combines traditional Hatha yoga with breathwork and meditation, set against the beautiful backdrop of the park at dawn.",
     requirements: ["Yoga mat (rentals available)", "Comfortable clothing", "Water bottle", "Arrive 10 minutes early"],
     included: ["Guided yoga session", "Meditation practice", "Light refreshments", "Photo opportunities"],

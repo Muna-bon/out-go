@@ -19,6 +19,7 @@ import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import Profile from "./pages/Profile";
 import FindPartner from "./pages/FindPartner";
+import PartnerDetail from "./pages/PartnerDetail";
 import MyPairings from "./pages/MyPairings";
 import MyActivities from "./pages/MyActivities";
 import HowItWorks from "./pages/HowItWorks";
@@ -57,6 +58,7 @@ const App = () => (
               <Route path="/update-password" element={<ResetPassword />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/find-partner" element={<FindPartner />} />
+              <Route path="/partner/:id" element={<PartnerDetail />} />
               <Route path="/my-pairings" element={<MyPairings />} />
               <Route path="/my-activities" element={<MyActivities />} />
               <Route path="/how-it-works" element={<HowItWorks />} />

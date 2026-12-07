@@ -25,7 +25,7 @@ const categories = [
 ];
 
 const activities = [
-  { id: "1", title: "Sunrise Yoga in Central Park", category: "Wellness", image: yogaImage, location: "Central Park, New York", date: "Jan 25, 2026", time: "6:30 AM", participants: 18, maxParticipants: 25, organizer: "Sarah M." },
+  { id: "1", title: "Sunrise Yoga in Central Park", category: "Wellness", image: yogaImage, location: "Central Park, New York", date: "Every Saturday", time: "6:30 AM", participants: 18, maxParticipants: 25, organizer: "Wellness Collective" },
   { id: "2", title: "Morning Run Club - Coastal Trail", category: "Walking & Jogging", image: runningImage, location: "Santa Monica Beach, LA", date: "Jan 26, 2026", time: "7:00 AM", participants: 12, maxParticipants: 20, organizer: "Mike R." },
   { id: "3", title: "Weekend Camping Adventure", category: "Camping", image: campingImage, location: "Yosemite National Park", date: "Jan 31, 2026", time: "2:00 PM", participants: 8, maxParticipants: 12, organizer: "Adventure Co." },
   { id: "4", title: "HIIT Group Training Session", category: "Fitness", image: gymImage, location: "FitLife Gym, Downtown", date: "Jan 24, 2026", time: "5:30 PM", participants: 15, maxParticipants: 20, organizer: "Coach Alex" },

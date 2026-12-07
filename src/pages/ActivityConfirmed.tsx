@@ -35,7 +35,7 @@ const activitiesData: Record<string, {
     date: "January 25, 2026",
     time: "6:30 AM",
     duration: "1.5 hours",
-    organizer: "Sarah Mitchell",
+    organizer: "Wellness Collective",
   },
   "2": {
     id: "2",

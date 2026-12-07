@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { MapPin, Users, Clock, Footprints, Search, Zap, RefreshCw } from "lucide-react";
 import Layout from "@/components/layout/Layout";
@@ -15,13 +15,13 @@ import {
 import PartnerCard from "@/components/cards/PartnerCard";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
-import { getCachedUserProfile } from "@/utils/profileValidation";
 
-interface PartnerItem {
+export interface PartnerItem {
   id: string;
   name: string;
+  email?: string | null;
   avatar: string | null;
-  age: number;
+  age: number | null;
   distance: string;
   location?: string | null;
   activityType: string;
@@ -32,111 +32,11 @@ interface PartnerItem {
   rating: number;
   completedPairings: number;
   isOnline: boolean;
-  isRealUser?: boolean;
 }
 
-const fallbackCommunityPartners: PartnerItem[] = [
-  {
-    id: "1",
-    name: "Sarah Johnson",
-    avatar: null,
-    age: 28,
-    distance: "0.5 miles",
-    activityType: "Walking",
-    preferredTime: "Morning",
-    pace: "Moderate",
-    bio: "Love morning walks with good conversation. Looking for a consistent walking buddy!",
-    interests: ["Nature walks", "Coffee after", "Dogs welcome"],
-    rating: 4.8,
-    completedPairings: 24,
-    isOnline: true,
-    isRealUser: false,
-  },
-  {
-    id: "2",
-    name: "Mike Chen",
-    avatar: null,
-    age: 32,
-    distance: "0.8 miles",
-    activityType: "Jogging",
-    preferredTime: "Evening",
-    pace: "Fast",
-    bio: "Training for my first marathon. Looking for someone to push me!",
-    interests: ["Marathon prep", "Trail running", "Fitness goals"],
-    rating: 4.9,
-    completedPairings: 56,
-    isOnline: true,
-    isRealUser: false,
-  },
-  {
-    id: "3",
-    name: "Emily Davis",
-    avatar: null,
-    age: 26,
-    distance: "1.2 miles",
-    activityType: "Walking",
-    preferredTime: "Afternoon",
-    pace: "Leisurely",
-    bio: "New to the area and looking to explore! Love photography during walks.",
-    interests: ["Photography", "Exploring", "Parks"],
-    rating: 4.7,
-    completedPairings: 12,
-    isOnline: false,
-    isRealUser: false,
-  },
-  {
-    id: "4",
-    name: "James Wilson",
-    avatar: null,
-    age: 35,
-    distance: "1.5 miles",
-    activityType: "Jogging",
-    preferredTime: "Morning",
-    pace: "Moderate",
-    bio: "Dad of two, trying to stay fit. Early morning jogs work best for me.",
-    interests: ["Health goals", "Work-life balance", "Weekend runs"],
-    rating: 4.6,
-    completedPairings: 18,
-    isOnline: true,
-    isRealUser: false,
-  },
-  {
-    id: "5",
-    name: "Lisa Park",
-    avatar: null,
-    age: 29,
-    distance: "2.0 miles",
-    activityType: "Walking",
-    preferredTime: "Evening",
-    pace: "Moderate",
-    bio: "Podcast lover looking for walking companions. Let's chat and walk!",
-    interests: ["Podcasts", "Sunset walks", "Beach"],
-    rating: 4.9,
-    completedPairings: 42,
-    isOnline: false,
-    isRealUser: false,
-  },
-  {
-    id: "6",
-    name: "David Brown",
-    avatar: null,
-    age: 31,
-    distance: "0.3 miles",
-    activityType: "Jogging",
-    preferredTime: "Morning",
-    pace: "Fast",
-    bio: "Former college athlete. Happy to help beginners too!",
-    interests: ["Coaching", "Interval training", "Hills"],
-    rating: 5.0,
-    completedPairings: 89,
-    isOnline: true,
-    isRealUser: false,
-  },
-];
-
-const capitalizePace = (pace?: string | null): string => {
-  if (!pace || !pace.trim()) return "Moderate";
-  const cleaned = pace.trim().toLowerCase();
+const capitalizeWord = (val?: string | null, fallback = "Moderate"): string => {
+  if (!val || !val.trim()) return fallback;
+  const cleaned = val.trim().toLowerCase();
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 };
 
@@ -144,21 +44,22 @@ const containerVariants = {
   hidden: { opacity: 0 },
   visible: {
     opacity: 1,
-    transition: { staggerChildren: 0.1 },
+    transition: { staggerChildren: 0.08 },
   },
 };
 
 const itemVariants = {
-  hidden: { opacity: 0, y: 20 },
+  hidden: { opacity: 0, y: 18 },
   visible: { opacity: 1, y: 0 },
 };
 
 const FindPartner = () => {
   const { location: userCity, isLocating, detectLocation } = useUserLocation();
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [myProfileName, setMyProfileName] = useState<string>("");
   const [realPartners, setRealPartners] = useState<PartnerItem[]>([]);
-  const [sentRequestIds, setSentRequestIds] = useState<Record<string, "pending" | "accepted">>({});
+  const [relationshipMap, setRelationshipMap] = useState<
+    Record<string, { status: "sent" | "incoming" | "accepted"; requestId: string }>
+  >({});
   const [isLoadingPartners, setIsLoadingPartners] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -166,100 +67,96 @@ const FindPartner = () => {
   const [paceFilter, setPaceFilter] = useState("all");
   const [timeFilter, setTimeFilter] = useState("all");
 
-  useEffect(() => {
-    let isMounted = true;
+  const loadData = useCallback(async () => {
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-    const loadData = async () => {
-      try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
+      setCurrentUser(user || null);
 
-        if (!isMounted) return;
-        setCurrentUser(user || null);
+      // Fetch ONLY real user profiles from Supabase public.profiles
+      const { data: profilesData, error: profilesError } = await supabase
+        .from("profiles")
+        .select("*")
+        .order("updated_at", { ascending: false });
 
-        // Fetch all real profiles from Supabase
-        const { data: profilesData, error: profilesError } = await supabase
-          .from("profiles")
-          .select("*")
-          .order("updated_at", { ascending: false });
+      if (!profilesError && Array.isArray(profilesData)) {
+        const mappedReal: PartnerItem[] = profilesData
+          .filter((row: any) => row.name && row.name.trim().length > 0)
+          .map((row: any) => {
+            const rowLoc = (row.location || "").trim();
+            const isSameCity =
+              rowLoc &&
+              userCity &&
+              userCity !== "Detecting location..." &&
+              rowLoc.toLowerCase() === userCity.toLowerCase();
 
-        if (!profilesError && Array.isArray(profilesData) && isMounted) {
-          // Determine current user's name across DB, metadata, and local cache
-          const myRow = user ? profilesData.find((p: any) => p.id === user.id) : null;
-          const cached = getCachedUserProfile(user?.id);
-          const resolvedMyName = (
-            myRow?.name ||
-            user?.user_metadata?.full_name ||
-            user?.user_metadata?.name ||
-            cached?.name ||
-            ""
-          ).trim();
-          setMyProfileName(resolvedMyName);
+            return {
+              id: row.id,
+              name: row.name.trim(),
+              email: row.email || null,
+              avatar: row.avatar_url || null,
+              age: row.age || null,
+              distance: isSameCity ? `Same City (${rowLoc})` : rowLoc || "Location not set",
+              location: rowLoc,
+              activityType: row.activity_type
+                ? capitalizeWord(row.activity_type, "Walking & Jogging")
+                : "Walking & Jogging",
+              preferredTime: row.preferred_time || "Flexible",
+              pace: capitalizeWord(row.pace, "Moderate"),
+              bio:
+                row.bio && row.bio.trim().length > 0
+                  ? row.bio.trim()
+                  : "Active OutGo member ready to connect for workouts and outdoor activities.",
+              interests:
+                Array.isArray(row.interests) && row.interests.length > 0
+                  ? row.interests
+                  : ["Active Lifestyle"],
+              rating: Number(row.rating) || 5.0,
+              completedPairings: Number(row.completed_pairings) || 0,
+              isOnline: Boolean(row.is_online),
+            };
+          });
 
-          const mappedReal: PartnerItem[] = profilesData
-            .filter((row: any) => row.name && row.name.trim().length > 0)
-            .map((row: any) => {
-              const rowLoc = (row.location || "").trim();
-              const isSameCity =
-                rowLoc &&
-                userCity &&
-                userCity !== "Detecting location..." &&
-                rowLoc.toLowerCase() === userCity.toLowerCase();
-
-              return {
-                id: row.id,
-                name: row.name.trim(),
-                avatar: row.avatar_url || null,
-                age: row.age || 25,
-                distance: isSameCity ? `Nearby (${rowLoc})` : rowLoc || "Active nearby",
-                location: rowLoc,
-                activityType: row.activity_type
-                  ? row.activity_type.charAt(0).toUpperCase() + row.activity_type.slice(1)
-                  : "Walking & Jogging",
-                preferredTime: row.preferred_time || "Flexible",
-                pace: capitalizePace(row.pace),
-                bio:
-                  row.bio && row.bio.trim().length > 0
-                    ? row.bio.trim()
-                    : "Active OutGo member nearby looking for a consistent workout and walking partner.",
-                interests:
-                  Array.isArray(row.interests) && row.interests.length > 0
-                    ? row.interests
-                    : ["Walking & Jogging", "Wellness"],
-                rating: Number(row.rating) || 5.0,
-                completedPairings: Number(row.completed_pairings) || 0,
-                isOnline: true,
-                isRealUser: true,
-              };
-            });
-
-          setRealPartners(mappedReal);
-        }
-
-        // Load existing pairing requests sent by current user
-        if (user) {
-          const { data: sentRows } = await supabase
-            .from("pairing_requests")
-            .select("receiver_id, status")
-            .eq("sender_id", user.id)
-            .in("status", ["pending", "accepted"]);
-
-          if (Array.isArray(sentRows) && isMounted) {
-            const map: Record<string, "pending" | "accepted"> = {};
-            sentRows.forEach((r: any) => {
-              map[r.receiver_id] = r.status === "accepted" ? "accepted" : "pending";
-            });
-            setSentRequestIds(map);
-          }
-        }
-      } catch (err) {
-        console.warn("Error loading partners:", err);
-      } finally {
-        if (isMounted) setIsLoadingPartners(false);
+        setRealPartners(mappedReal);
       }
-    };
 
+      // Load real relationship status in BOTH directions from pairing_requests
+      if (user) {
+        const { data: reqRows } = await supabase
+          .from("pairing_requests")
+          .select("id, sender_id, receiver_id, status")
+          .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
+          .in("status", ["pending", "accepted"]);
+
+        if (Array.isArray(reqRows)) {
+          const map: Record<string, { status: "sent" | "incoming" | "accepted"; requestId: string }> = {};
+          reqRows.forEach((r: any) => {
+            const otherId = r.sender_id === user.id ? r.receiver_id : r.sender_id;
+            if (!otherId) return;
+            if (r.status === "accepted") {
+              map[otherId] = { status: "accepted", requestId: r.id };
+            } else if (r.status === "pending" && !map[otherId]) {
+              map[otherId] = {
+                status: r.sender_id === user.id ? "sent" : "incoming",
+                requestId: r.id,
+              };
+            }
+          });
+          setRelationshipMap(map);
+        }
+      } else {
+        setRelationshipMap({});
+      }
+    } catch (err) {
+      console.warn("Error loading real partners:", err);
+    } finally {
+      setIsLoadingPartners(false);
+    }
+  }, [userCity]);
+
+  useEffect(() => {
     loadData();
 
     const {
@@ -269,51 +166,21 @@ const FindPartner = () => {
     });
 
     return () => {
-      isMounted = false;
       subscription.unsubscribe();
     };
-  }, [userCity]);
+  }, [loadData]);
 
-  const combinedPartners = useMemo(() => {
-    const userEmail = (currentUser?.email || "").toLowerCase();
-    const cachedName = (getCachedUserProfile(currentUser?.id)?.name || "").toLowerCase();
-    const metaName = (
-      currentUser?.user_metadata?.full_name ||
-      currentUser?.user_metadata?.name ||
-      ""
-    ).toLowerCase();
-    const normalizedSelfNames = new Set(
-      [myProfileName.toLowerCase(), cachedName, metaName].filter(Boolean)
-    );
-
-    const isSelfPartner = (partner: PartnerItem): boolean => {
-      if (currentUser?.id && partner.id === currentUser.id) return true;
-      const pName = partner.name.trim().toLowerCase();
-      if (normalizedSelfNames.has(pName)) return true;
-
-      // Extra email-based safeguard if metadata/name wasn't synced yet
-      if (userEmail && pName === "munah doe" && (userEmail.includes("munah") || (userEmail.includes("muna") && userEmail.includes("doe")))) {
-        return true;
+  // Exclude ONLY the currently authenticated user by exact UUID
+  const visiblePartners = useMemo(() => {
+    return realPartners.filter((partner) => {
+      if (currentUser?.id && partner.id === currentUser.id) {
+        return false;
       }
-      if (userEmail && pName === "maimuna hussaini" && userEmail.includes("maimuna")) {
-        return true;
-      }
-      return false;
-    };
+      return true;
+    });
+  }, [realPartners, currentUser]);
 
-    // Exclude self from real database users
-    const filteredReal = realPartners.filter((p) => !isSelfPartner(p));
-
-    // Exclude duplicates and self from fallback community partners
-    const realNamesSet = new Set(realPartners.map((p) => p.name.trim().toLowerCase()));
-    const filteredFallback = fallbackCommunityPartners.filter(
-      (p) => !realNamesSet.has(p.name.trim().toLowerCase()) && !isSelfPartner(p)
-    );
-
-    return [...filteredReal, ...filteredFallback];
-  }, [realPartners, currentUser, myProfileName]);
-
-  const filteredPartners = combinedPartners.filter((partner) => {
+  const filteredPartners = visiblePartners.filter((partner) => {
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
       !q ||
@@ -355,24 +222,25 @@ const FindPartner = () => {
             <h1 className="text-4xl md:text-5xl font-bold text-primary-foreground mb-4">
               Never Walk Alone
             </h1>
-            <p className="text-lg text-primary-foreground/80 mb-8">
-              Connect with people nearby who share your passion for walking and jogging.
-              Find the perfect partner based on pace, schedule, and interests.
+            <p className="text-lg text-primary-foreground/85 mb-8">
+              Connect with real OutGo members nearby who share your pace, schedule, and fitness goals.
             </p>
 
-            {/* Quick Stats */}
-            <div className="flex flex-wrap justify-center gap-6 mt-8">
-              <div className="bg-white/10 backdrop-blur-sm px-6 py-3 rounded-2xl">
-                <div className="text-2xl font-bold text-primary-foreground">2,500+</div>
-                <div className="text-sm text-primary-foreground/70">Active Partners</div>
+            {/* Real Live Summary */}
+            <div className="flex flex-wrap justify-center gap-4 mt-6">
+              <div className="bg-white/10 backdrop-blur-sm px-6 py-3 rounded-2xl border border-white/15">
+                <div className="text-2xl font-bold text-primary-foreground">
+                  {visiblePartners.length}
+                </div>
+                <div className="text-xs text-primary-foreground/75 uppercase tracking-wider">
+                  Available Partners
+                </div>
               </div>
-              <div className="bg-white/10 backdrop-blur-sm px-6 py-3 rounded-2xl">
-                <div className="text-2xl font-bold text-primary-foreground">15,000+</div>
-                <div className="text-sm text-primary-foreground/70">Successful Pairings</div>
-              </div>
-              <div className="bg-white/10 backdrop-blur-sm px-6 py-3 rounded-2xl">
-                <div className="text-2xl font-bold text-primary-foreground">4.9★</div>
-                <div className="text-sm text-primary-foreground/70">Average Rating</div>
+              <div className="bg-white/10 backdrop-blur-sm px-6 py-3 rounded-2xl border border-white/15">
+                <div className="text-2xl font-bold text-primary-foreground">Real-Time</div>
+                <div className="text-xs text-primary-foreground/75 uppercase tracking-wider">
+                  Direct Messaging &amp; Scheduling
+                </div>
               </div>
             </div>
           </motion.div>
@@ -380,7 +248,7 @@ const FindPartner = () => {
       </section>
 
       {/* Filters Section */}
-      <section className="py-8 border-b border-border bg-background sticky top-16 lg:top-20 z-40">
+      <section className="py-6 border-b border-border bg-background sticky top-16 lg:top-20 z-30">
         <div className="container-app">
           {/* Active Location Indicator & Auto-Detect Trigger */}
           <div className="flex items-center justify-between mb-4 flex-wrap gap-2 pb-3 border-b border-border/50">
@@ -391,17 +259,20 @@ const FindPartner = () => {
                 📍 {userCity}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                await detectLocation(false);
-              }}
-              disabled={isLocating}
-              className="text-xs text-primary hover:underline flex items-center gap-1 font-medium bg-primary/5 hover:bg-primary/10 px-2.5 py-1 rounded-full border border-primary/20 transition-colors"
-            >
-              <RefreshCw className={`h-3 w-3 ${isLocating ? "animate-spin" : ""}`} />
-              {isLocating ? "Detecting GPS..." : "Auto-detect location"}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  await detectLocation(false);
+                  await loadData();
+                }}
+                disabled={isLocating}
+                className="text-xs text-primary hover:underline flex items-center gap-1 font-medium bg-primary/5 hover:bg-primary/10 px-2.5 py-1 rounded-full border border-primary/20 transition-colors"
+              >
+                <RefreshCw className={`h-3 w-3 ${isLocating ? "animate-spin" : ""}`} />
+                {isLocating ? "Detecting GPS..." : "Refresh location"}
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-col lg:flex-row gap-4 items-center">
@@ -409,7 +280,7 @@ const FindPartner = () => {
             <div className="relative flex-1 w-full">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
               <Input
-                placeholder="Search by name, city, bio, or interests..."
+                placeholder="Search members by name, city, bio, or interests..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-10 h-12"
@@ -428,6 +299,7 @@ const FindPartner = () => {
                   <SelectItem value="walking">Walking</SelectItem>
                   <SelectItem value="jogging">Jogging</SelectItem>
                   <SelectItem value="fitness">Fitness</SelectItem>
+                  <SelectItem value="cycling">Cycling</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -498,53 +370,72 @@ const FindPartner = () => {
         <div className="container-app">
           <div className="flex items-center justify-between mb-8">
             <h2 className="text-xl font-semibold">
-              {isLoadingPartners ? "Finding partners..." : `${filteredPartners.length} partners near you`}
+              {isLoadingPartners
+                ? "Loading active members..."
+                : `${filteredPartners.length} member${filteredPartners.length === 1 ? "" : "s"} available`}
             </h2>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <MapPin className="h-4 w-4" />
+              <MapPin className="h-4 w-4 text-primary" />
               <span>{userCity}</span>
             </div>
           </div>
 
-          <motion.div
-            variants={containerVariants}
-            initial="hidden"
-            animate="visible"
-            className="grid md:grid-cols-2 lg:grid-cols-3 gap-6"
-          >
-            <AnimatePresence>
-              {filteredPartners.map((partner) => (
-                <motion.div key={partner.id} variants={itemVariants} layout>
-                  <PartnerCard
-                    {...partner}
-                    initialRequestStatus={sentRequestIds[partner.id] || null}
-                  />
-                </motion.div>
+          {isLoadingPartners ? (
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="card-elevated p-6 h-72 animate-pulse bg-muted/40" />
               ))}
-            </AnimatePresence>
-          </motion.div>
+            </div>
+          ) : (
+            <motion.div
+              variants={containerVariants}
+              initial="hidden"
+              animate="visible"
+              className="grid md:grid-cols-2 lg:grid-cols-3 gap-6"
+            >
+              <AnimatePresence>
+                {filteredPartners.map((partner) => {
+                  const rel = relationshipMap[partner.id];
+                  return (
+                    <motion.div key={partner.id} variants={itemVariants} layout>
+                      <PartnerCard
+                        {...partner}
+                        relationshipStatus={rel?.status || null}
+                        relationshipRequestId={rel?.requestId}
+                        onRelationshipChanged={loadData}
+                      />
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </motion.div>
+          )}
 
           {!isLoadingPartners && filteredPartners.length === 0 && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              className="text-center py-16"
+              className="text-center py-16 bg-muted/20 rounded-2xl border border-dashed border-border"
             >
               <Users className="h-16 w-16 text-muted-foreground/50 mx-auto mb-4" />
-              <h3 className="text-xl font-semibold mb-2">No partners found</h3>
-              <p className="text-muted-foreground mb-6">
-                Try adjusting your filters or search keywords to find more activity partners
+              <h3 className="text-xl font-semibold mb-2">No matching members found</h3>
+              <p className="text-muted-foreground mb-6 max-w-md mx-auto">
+                {visiblePartners.length === 0
+                  ? "Other registered members who complete their profile will appear here automatically."
+                  : "Try adjusting your search or filter selections to discover more activity partners."}
               </p>
-              <Button
-                onClick={() => {
-                  setSearchQuery("");
-                  setActivityFilter("all");
-                  setPaceFilter("all");
-                  setTimeFilter("all");
-                }}
-              >
-                Reset Filters
-              </Button>
+              {(searchQuery || activityFilter !== "all" || paceFilter !== "all" || timeFilter !== "all") && (
+                <Button
+                  onClick={() => {
+                    setSearchQuery("");
+                    setActivityFilter("all");
+                    setPaceFilter("all");
+                    setTimeFilter("all");
+                  }}
+                >
+                  Reset Filters
+                </Button>
+              )}
             </motion.div>
           )}
         </div>

@@ -50,7 +50,7 @@ const initialActivities: Activity[] = [
     date: "Jan 25, 2026",
     time: "6:30 AM",
     status: "upcoming",
-    organizer: "Sarah M.",
+    organizer: "Wellness Collective",
   },
   {
     id: "2",

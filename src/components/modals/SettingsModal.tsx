@@ -104,6 +104,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       if (error) throw error;
 
+      if (user?.id) {
+        try {
+          await supabase.from("profiles").upsert({
+            id: user.id,
+            name: name.trim(),
+            email: user.email,
+            location: location.trim(),
+            updated_at: new Date().toISOString(),
+          });
+        } catch {}
+      }
+
       toast.success("Settings updated successfully!");
       onOpenChange(false);
     } catch (err: any) {

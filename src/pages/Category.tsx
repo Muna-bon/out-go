@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ArrowLeft, Filter, MapPin, Grid, List, SlidersHorizontal, ChevronRight } from "lucide-react";
-import { Footprints, Dumbbell, Mountain, Tent, Heart, Building2, Camera } from "lucide-react";
+import { Footprints, Dumbbell, Mountain, Tent, Heart, Building2, Camera, Bike } from "lucide-react";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -69,6 +69,13 @@ const categoryData: Record<string, {
     description: "Explore local attractions, city tours, and cultural experiences.",
     subcategories: ["City Tours", "Museum Visits", "Food Tours", "Architecture Walks", "Photo Walks"],
   },
+  "cycling": {
+    name: "Cycling",
+    icon: Bike,
+    color: "hsl(217, 91%, 53%)",
+    description: "Road rides, scenic park cycling routes, and weekend peloton groups for every pace.",
+    subcategories: ["City Rides", "Road Cycling", "Park Loops", "Weekend Spin", "Gravel Trails"],
+  },
 };
 
 const allActivities = [
@@ -82,7 +89,7 @@ const allActivities = [
     time: "6:30 AM",
     participants: 18,
     maxParticipants: 25,
-    organizer: "Sarah M.",
+    organizer: "Wellness Collective",
   },
   {
     id: "2",

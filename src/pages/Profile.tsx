@@ -46,6 +46,7 @@ const Profile = () => {
 
   const shouldPromptUpdate = searchParams.get("prompt_update") === "true";
   const [showBanner, setShowBanner] = useState(shouldPromptUpdate);
+  const hasHandledPromptRef = useRef(false);
 
   // Clean real profile state (no hardcoded mock user)
   const [profile, setProfile] = useState({
@@ -118,7 +119,8 @@ const Profile = () => {
           // profiles table query is optional fallback
         }
 
-        setProfile({
+        const resolvedProfile = {
+          userId: user.id,
           name: loadedName,
           email: user.email || "",
           location: loadedLocation,
@@ -137,7 +139,27 @@ const Profile = () => {
             activitiesCreated: 0,
             connections: 0,
           },
-        });
+        };
+
+        setProfile(resolvedProfile);
+
+        // Keep local cache synced with DB/metadata if already complete
+        if (isProfileComplete(resolvedProfile)) {
+          try {
+            localStorage.setItem(
+              "outgo_user_profile",
+              JSON.stringify({
+                userId: user.id,
+                name: resolvedProfile.name,
+                full_name: resolvedProfile.name,
+                location: resolvedProfile.location,
+                bio: resolvedProfile.bio,
+                interests: resolvedProfile.interests,
+                availability: resolvedProfile.availability,
+              })
+            );
+          } catch {}
+        }
       } catch (err) {
         console.error("Error fetching user profile:", err);
       } finally {
@@ -148,13 +170,20 @@ const Profile = () => {
     fetchUser();
   }, [detectedLocation, navigate]);
 
-  // Automatically open edit dialog if prompt_update parameter is present
+  // Only open edit dialog automatically on login if the user's profile is actually incomplete
   useEffect(() => {
-    if (shouldPromptUpdate) {
+    if (isLoadingUser || !shouldPromptUpdate || hasHandledPromptRef.current) return;
+    hasHandledPromptRef.current = true;
+
+    if (!isProfileComplete(profile)) {
       setIsEditModalOpen(true);
       setShowBanner(true);
+    } else {
+      setIsEditModalOpen(false);
+      setShowBanner(false);
+      setSearchParams({}, { replace: true });
     }
-  }, [shouldPromptUpdate]);
+  }, [shouldPromptUpdate, isLoadingUser, profile, setSearchParams]);
 
   const handleOpenEditModal = () => {
     setIsEditModalOpen(true);
@@ -187,9 +216,15 @@ const Profile = () => {
       const base64 = reader.result as string;
       setProfile((prev) => ({ ...prev, avatar: base64 }));
       try {
-        await supabase.auth.updateUser({
+        const { data: authData } = await supabase.auth.updateUser({
           data: { avatar_url: base64 },
         });
+        if (authData?.user?.id) {
+          await supabase
+            .from("profiles")
+            .update({ avatar_url: base64, updated_at: new Date().toISOString() })
+            .eq("id", authData.user.id);
+        }
         toast.success("Profile photo updated successfully!");
       } catch (err) {
         toast.success("Profile photo updated!");

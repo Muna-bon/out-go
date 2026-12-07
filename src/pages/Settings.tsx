@@ -83,6 +83,19 @@ const Settings = () => {
       });
 
       if (error) throw error;
+
+      if (user?.id) {
+        try {
+          await supabase.from("profiles").upsert({
+            id: user.id,
+            name: name.trim(),
+            email: user.email,
+            location: location.trim(),
+            updated_at: new Date().toISOString(),
+          });
+        } catch {}
+      }
+
       toast.success("Account settings updated successfully!");
     } catch (err: any) {
       toast.error(err?.message || "Failed to save settings.");

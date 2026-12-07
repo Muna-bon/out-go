@@ -245,21 +245,26 @@ const CreateActivity = () => {
       parsed.unshift(newActivity);
       localStorage.setItem(existingKey, JSON.stringify(parsed));
 
-      // Attempt Supabase insert if activities table exists
+      // Persist to Supabase events table (real Postgres persistence)
       if (activeUser?.id) {
         try {
-          await supabase.from("activities").insert({
-            id: activityId,
+          await supabase.from("events").insert({
             title: newActivity.title,
             description: newActivity.description,
             category: newActivity.category,
             location: newActivity.location,
             date: newActivity.date,
             time: newActivity.time,
-            user_id: activeUser.id,
+            capacity: newActivity.maxParticipants,
+            registered: 1,
+            price: 0,
+            organizer: newActivity.organizer.name,
+            image_url: coverImage || null,
+            created_by: activeUser.id,
+            is_recurring: newActivity.isRecurring,
           });
         } catch (err) {
-          // local persistence is primary
+          // local persistence fallback remains intact
         }
       }
 
