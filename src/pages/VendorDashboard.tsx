@@ -1,307 +1,778 @@
-import { useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  BarChart3,
-  Users,
-  Calendar,
-  Settings,
-  Plus,
-  TrendingUp,
-  Clock,
-  MapPin,
-  Edit,
-  Trash2,
-  Eye,
-  Bell,
-} from "lucide-react";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { supabase } from "@/integrations/supabase/client";
+import { useAdminStatus } from "@/hooks/useAdminStatus";
+import {
+  calculateFeeBreakdown,
+  fetchOwnerInteractions,
+  formatMoney,
+  getPlatformFeeConfig,
+  type ServiceOrActivityInteraction,
+} from "@/lib/payments";
+import { moderateContent } from "@/utils/moderation";
+import { readVendorPricingMeta, saveVendorPricingMeta } from "@/pages/VendorDetail";
+import ReportModal from "@/components/modals/ReportModal";
+import {
+  Activity,
+  Building2,
+  CheckCircle2,
+  CreditCard,
+  ExternalLink,
+  Flag,
+  Loader2,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Save,
+  TrendingUp,
+  Users,
+  Wallet,
+} from "lucide-react";
 import { toast } from "sonner";
-import gymImage from "@/assets/activity-gym.jpg";
-import yogaImage from "@/assets/activity-yoga.jpg";
 
-const stats = [
-  { label: "Total Members", value: "1,234", change: "+12%", icon: Users, color: "text-primary" },
-  { label: "Active Programs", value: "24", change: "+3", icon: Calendar, color: "text-accent" },
-  { label: "Monthly Views", value: "8.5K", change: "+24%", icon: Eye, color: "text-green-500" },
-  { label: "Rating", value: "4.8", change: "+0.2", icon: TrendingUp, color: "text-yellow-500" },
-];
+interface VendorProfile {
+  id: string;
+  owner_id: string;
+  business_name: string;
+  business_type?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  city?: string | null;
+  operating_hours?: string | null;
+  services?: string[] | null;
+  description?: string | null;
+  website?: string | null;
+  status?: string | null;
+  created_at?: string | null;
+}
 
-const programs = [
-  {
-    id: "1",
-    title: "Morning HIIT Class",
-    image: gymImage,
-    schedule: "Mon, Wed, Fri - 6:00 AM",
-    enrolled: 18,
-    capacity: 25,
-    status: "active",
-  },
-  {
-    id: "2",
-    title: "Evening Yoga Flow",
-    image: yogaImage,
-    schedule: "Tue, Thu - 6:30 PM",
-    enrolled: 22,
-    capacity: 20,
-    status: "full",
-  },
-  {
-    id: "3",
-    title: "Strength Training 101",
-    image: gymImage,
-    schedule: "Mon, Wed - 5:00 PM",
-    enrolled: 12,
-    capacity: 15,
-    status: "active",
-  },
-];
+export default function VendorDashboard() {
+  const { user, isLoading: authLoading } = useAdminStatus();
 
-const recentRegistrations = [
-  { name: "Sarah M.", program: "Morning HIIT Class", time: "2 hours ago" },
-  { name: "John D.", program: "Evening Yoga Flow", time: "5 hours ago" },
-  { name: "Emily R.", program: "Strength Training 101", time: "1 day ago" },
-  { name: "Mike T.", program: "Morning HIIT Class", time: "1 day ago" },
-];
+  const [vendors, setVendors] = useState<VendorProfile[]>([]);
+  const [selectedVendorId, setSelectedVendorId] = useState<string>("");
+  const [interactions, setInteractions] = useState<ServiceOrActivityInteraction[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-const VendorDashboard = () => {
-  const [activeTab, setActiveTab] = useState("overview");
+  // Editable pricing & listing fields
+  const [membershipPrice, setMembershipPrice] = useState<string>("25000");
+  const [currency, setCurrency] = useState<"NGN" | "USD">(getPlatformFeeConfig().currency);
+  const [planName, setPlanName] = useState<string>("Monthly All-Access");
+  const [savingPricing, setSavingPricing] = useState(false);
 
-  const handleDeleteProgram = (id: string) => {
-    toast.success("Program deleted successfully");
+  const [editBusinessName, setEditBusinessName] = useState("");
+  const [editCity, setEditCity] = useState("");
+  const [editAddress, setEditAddress] = useState("");
+  const [editHours, setEditHours] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editWebsite, setEditWebsite] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editServicesText, setEditServicesText] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [reportTarget, setReportTarget] = useState<{
+    id: string;
+    name: string;
+    userId?: string;
+    context: string;
+  } | null>(null);
+
+  const loadDashboardData = async (silent = false) => {
+    if (!user?.id) {
+      setLoading(false);
+      return;
+    }
+    if (!silent) setLoading(true);
+    else setRefreshing(true);
+
+    try {
+      const [{ data: vendorRows }, ownerFeed] = await Promise.all([
+        supabase
+          .from("vendors")
+          .select("*")
+          .eq("owner_id", user.id)
+          .order("created_at", { ascending: false }),
+        fetchOwnerInteractions("vendor"),
+      ]);
+
+      const list = (vendorRows || []) as VendorProfile[];
+      setVendors(list);
+      const activeVendor = list.find((v) => v.id === selectedVendorId) || list[0] || null;
+      if (activeVendor && activeVendor.id !== selectedVendorId) {
+        setSelectedVendorId(activeVendor.id);
+      }
+
+      if (activeVendor) {
+        const meta = readVendorPricingMeta(activeVendor.id);
+        setMembershipPrice(String(meta.membershipPrice));
+        setCurrency(meta.currency);
+        setPlanName(meta.planName || "Monthly All-Access");
+
+        setEditBusinessName(activeVendor.business_name || "");
+        setEditCity(activeVendor.city || "");
+        setEditAddress(activeVendor.address || "");
+        setEditHours(activeVendor.operating_hours || "");
+        setEditPhone(activeVendor.phone || "");
+        setEditWebsite(activeVendor.website || "");
+        setEditDescription(activeVendor.description || "");
+        setEditServicesText(Array.isArray(activeVendor.services) ? activeVendor.services.join(", ") : "");
+      }
+
+      setInteractions(ownerFeed);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   };
+
+  useEffect(() => {
+    if (!authLoading) {
+      loadDashboardData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, user?.id]);
+
+  const currentVendor = useMemo(
+    () => vendors.find((v) => v.id === selectedVendorId) || vendors[0] || null,
+    [vendors, selectedVendorId]
+  );
+
+  useEffect(() => {
+    if (!currentVendor) return;
+    const meta = readVendorPricingMeta(currentVendor.id);
+    setMembershipPrice(String(meta.membershipPrice));
+    setCurrency(meta.currency);
+    setPlanName(meta.planName || "Monthly All-Access");
+
+    setEditBusinessName(currentVendor.business_name || "");
+    setEditCity(currentVendor.city || "");
+    setEditAddress(currentVendor.address || "");
+    setEditHours(currentVendor.operating_hours || "");
+    setEditPhone(currentVendor.phone || "");
+    setEditWebsite(currentVendor.website || "");
+    setEditDescription(currentVendor.description || "");
+    setEditServicesText(Array.isArray(currentVendor.services) ? currentVendor.services.join(", ") : "");
+  }, [currentVendor]);
+
+  const vendorInteractions = useMemo(() => {
+    if (!currentVendor) return [];
+    const matched = interactions.filter(
+      (item) => item.targetId === currentVendor.id || item.ownerUserId === user?.id
+    );
+    return matched;
+  }, [interactions, currentVendor, user?.id]);
+
+  const metrics = useMemo(() => {
+    const memberships = vendorInteractions.filter((i) => i.interactionType === "membership_purchase");
+    const inquiries = vendorInteractions.filter((i) => i.interactionType === "inquiry");
+    const grossTotal = memberships.reduce((acc, i) => acc + (i.payment?.grossAmount || 0), 0);
+    const feeTotal = memberships.reduce((acc, i) => acc + (i.payment?.platformFeeAmount || 0), 0);
+    const netTotal = memberships.reduce((acc, i) => acc + (i.payment?.netPayout || 0), 0);
+    const displayCurr = memberships[0]?.payment?.currency || currency;
+    return {
+      totalInteractions: vendorInteractions.length,
+      membershipCount: memberships.length,
+      inquiryCount: inquiries.length,
+      grossTotal,
+      feeTotal,
+      netTotal,
+      displayCurr,
+    };
+  }, [vendorInteractions, currency]);
+
+  const numericPrice = Math.max(0, Number(membershipPrice) || 0);
+  const previewFee = useMemo(
+    () => calculateFeeBreakdown(numericPrice, "gym_membership"),
+    [numericPrice]
+  );
+
+  const handleSavePricing = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentVendor) return;
+    if (numericPrice <= 0) {
+      toast.error("Please enter a valid monthly membership price greater than 0.");
+      return;
+    }
+    setSavingPricing(true);
+    saveVendorPricingMeta(currentVendor.id, {
+      membershipPrice: numericPrice,
+      currency,
+      planName: planName.trim() || "Monthly All-Access",
+    });
+    setSavingPricing(false);
+    toast.success("Membership pricing updated.");
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentVendor) return;
+    const mod = moderateContent(`${editBusinessName} ${editDescription} ${editServicesText}`);
+    if (!mod.allowed) {
+      toast.error(mod.reason || "Listing text violates OutGo content safety policies.");
+      return;
+    }
+    if (!editBusinessName.trim() || !editCity.trim()) {
+      toast.error("Business name and city are compulsory.");
+      return;
+    }
+    setSavingProfile(true);
+    const servicesList = editServicesText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const { error } = await supabase
+      .from("vendors")
+      .update({
+        business_name: editBusinessName.trim(),
+        city: editCity.trim(),
+        address: editAddress.trim() || null,
+        operating_hours: editHours.trim() || null,
+        phone: editPhone.trim() || null,
+        website: editWebsite.trim() || null,
+        description: editDescription.trim() || null,
+        services: servicesList,
+      })
+      .eq("id", currentVendor.id);
+
+    setSavingProfile(false);
+    if (error) {
+      toast.error("Unable to update vendor details: " + error.message);
+    } else {
+      toast.success("Partner profile saved.");
+      loadDashboardData(true);
+    }
+  };
+
+  if (authLoading || loading) {
+    return (
+      <Layout>
+        <div className="min-h-[60vh] flex items-center justify-center p-6">
+          <div className="flex flex-col items-center gap-3 text-slate-500">
+            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+            <p className="text-sm font-medium">Loading Vendor Portal...</p>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Layout>
+        <div className="min-h-[60vh] flex items-center justify-center px-4 py-20">
+          <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4">
+            <Building2 className="w-10 h-10 text-blue-600 mx-auto" />
+            <h1 className="text-xl font-semibold text-slate-950">Sign in to access Vendor Portal</h1>
+            <p className="text-sm text-slate-600">
+              View gym membership purchases, service inquiries, and payout breakdowns for your listed studios.
+            </p>
+            <Button asChild className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl w-full">
+              <Link to="/login">Sign In</Link>
+            </Button>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
+
+  if (!currentVendor) {
+    return (
+      <Layout>
+        <div className="min-h-[60vh] flex items-center justify-center px-4 py-20">
+          <div className="max-w-lg w-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-5">
+            <div className="w-12 h-12 rounded-xl bg-blue-50 flex items-center justify-center mx-auto">
+              <Building2 className="w-6 h-6 text-blue-600" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-2xl font-bold text-slate-950">List your Gym or Studio on OutGo</h1>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Reach active local members, collect recurring monthly memberships through integrated checkout, and manage every inquiry in real time.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button asChild className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl">
+                <Link to="/vendor-signup">
+                  <Plus className="w-4 h-4 mr-1.5" />
+                  Register Studio
+                </Link>
+              </Button>
+              <Button asChild variant="outline" className="rounded-xl">
+                <Link to="/vendors">Browse Directory</Link>
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
 
   return (
     <Layout>
-      <section className="py-8 bg-muted/30 min-h-screen">
-        <div className="container-app">
-          {/* Header */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8"
-          >
-            <div>
-              <h1 className="text-2xl md:text-3xl font-bold">Partner Dashboard</h1>
-              <p className="text-muted-foreground">Welcome back, FitLife Gym</p>
-            </div>
-            <div className="flex gap-3">
-              <Button variant="outline" size="sm" className="gap-2">
-                <Bell className="h-4 w-4" />
-                Notifications
-              </Button>
-              <Link to="/vendor-settings">
-                <Button variant="outline" size="sm" className="gap-2">
-                  <Settings className="h-4 w-4" />
-                  Settings
-                </Button>
-              </Link>
-              <Link to="/create">
-                <Button size="sm" className="gap-2">
-                  <Plus className="h-4 w-4" />
-                  Add Program
-                </Button>
-              </Link>
-            </div>
-          </motion.div>
-
-          {/* Stats Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-            {stats.map((stat, index) => (
-              <motion.div
-                key={stat.label}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.1 }}
+      <div className="bg-slate-50/70 min-h-screen py-8 sm:py-10 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto w-full space-y-6">
+        {/* Top Vendor Header */}
+        <section className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-600">
+                Vendor Portal
+              </span>
+              <Badge
+                className={
+                  currentVendor.status === "active" || currentVendor.status === "approved"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : currentVendor.status === "suspended"
+                    ? "bg-red-50 text-red-700 border-red-200"
+                    : "bg-amber-50 text-amber-700 border-amber-200"
+                }
               >
-                <Card>
-                  <CardContent className="p-6">
-                    <div className="flex items-center justify-between mb-4">
-                      <stat.icon className={`h-8 w-8 ${stat.color}`} />
-                      <span className="text-sm text-green-500 font-medium">{stat.change}</span>
-                    </div>
-                    <p className="text-2xl font-bold">{stat.value}</p>
-                    <p className="text-sm text-muted-foreground">{stat.label}</p>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            ))}
+                {currentVendor.status === "active" || currentVendor.status === "approved"
+                  ? "Live & Active"
+                  : currentVendor.status === "suspended"
+                  ? "Suspended"
+                  : "Pending Admin Approval"}
+              </Badge>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 truncate">
+              {currentVendor.business_name}
+            </h1>
+            <p className="text-sm text-slate-500">
+              {currentVendor.business_type || "Partner Studio"} · {currentVendor.city || "Location pending"}
+            </p>
           </div>
 
-          {/* Tabs */}
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList className="mb-6">
-              <TabsTrigger value="overview">Overview</TabsTrigger>
-              <TabsTrigger value="programs">Programs</TabsTrigger>
-              <TabsTrigger value="members">Members</TabsTrigger>
-              <TabsTrigger value="analytics">Analytics</TabsTrigger>
-            </TabsList>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {vendors.length > 1 && (
+              <Select value={currentVendor.id} onValueChange={setSelectedVendorId}>
+                <SelectTrigger className="w-[200px] rounded-xl bg-white">
+                  <SelectValue placeholder="Switch studio" />
+                </SelectTrigger>
+                <SelectContent>
+                  {vendors.map((v) => (
+                    <SelectItem key={v.id} value={v.id}>
+                      {v.business_name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
 
-            <TabsContent value="overview">
-              <div className="grid lg:grid-cols-3 gap-6">
-                {/* Recent Activity */}
-                <div className="lg:col-span-2">
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>Recent Registrations</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-4">
-                        {recentRegistrations.map((reg, index) => (
-                          <div
-                            key={index}
-                            className="flex items-center justify-between p-3 bg-muted/50 rounded-xl"
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => loadDashboardData(true)}
+              disabled={refreshing}
+              className="rounded-xl"
+            >
+              <RefreshCw className={`w-4 h-4 mr-1.5 ${refreshing ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+
+            <Button asChild variant="outline" size="sm" className="rounded-xl">
+              <Link to={`/vendors/${currentVendor.id}`}>
+                Public Page
+                <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
+              </Link>
+            </Button>
+          </div>
+        </section>
+
+        {/* Live KPI Strip */}
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Service Interactions</span>
+              <Activity className="w-4 h-4 text-blue-600" />
+            </div>
+            <p className="text-2xl font-bold text-slate-950 tabular-nums">{metrics.totalInteractions}</p>
+            <p className="text-xs text-slate-500">
+              {metrics.inquiryCount} inquiries · {metrics.membershipCount} checkouts
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Paid Memberships</span>
+              <Users className="w-4 h-4 text-emerald-600" />
+            </div>
+            <p className="text-2xl font-bold text-slate-950 tabular-nums">{metrics.membershipCount}</p>
+            <p className="text-xs text-slate-500">Members enrolled via OutGo</p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Gross Volume</span>
+              <CreditCard className="w-4 h-4 text-slate-600" />
+            </div>
+            <p className="text-2xl font-bold text-slate-950 tabular-nums">
+              {formatMoney(metrics.grossTotal, metrics.displayCurr)}
+            </p>
+            <p className="text-xs text-slate-500">
+              Fee deducted: {formatMoney(metrics.feeTotal, metrics.displayCurr)}
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Net Studio Earnings</span>
+              <Wallet className="w-4 h-4 text-blue-600" />
+            </div>
+            <p className="text-2xl font-bold text-emerald-700 tabular-nums">
+              {formatMoney(metrics.netTotal, metrics.displayCurr)}
+            </p>
+            <p className="text-xs text-slate-500">
+              After {previewFee.feePercent}% OutGo platform fee
+            </p>
+          </div>
+        </section>
+
+        {/* Functional Tabs */}
+        <Tabs defaultValue="interactions" className="space-y-5">
+          <TabsList className="bg-white border border-slate-200 p-1 rounded-xl flex flex-wrap h-auto gap-1 w-fit max-w-full">
+            <TabsTrigger value="interactions" className="rounded-lg text-xs sm:text-sm">
+              Interactions & Memberships ({vendorInteractions.length})
+            </TabsTrigger>
+            <TabsTrigger value="pricing" className="rounded-lg text-xs sm:text-sm">
+              Membership Pricing & Fees
+            </TabsTrigger>
+            <TabsTrigger value="profile" className="rounded-lg text-xs sm:text-sm">
+              Studio Details
+            </TabsTrigger>
+          </TabsList>
+
+          {/* Tab 1: Live Interactions */}
+          <TabsContent value="interactions" className="space-y-4">
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-950">Member Inquiries & Membership Receipts</h2>
+                  <p className="text-xs text-slate-500">
+                    Every member who joins a plan or sends a service inquiry appears below.
+                  </p>
+                </div>
+              </div>
+
+              {vendorInteractions.length === 0 ? (
+                <div className="p-10 text-center space-y-2">
+                  <MessageSquare className="w-8 h-8 text-slate-300 mx-auto" />
+                  <p className="text-sm font-medium text-slate-800">No interactions recorded yet</p>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Once members purchase a monthly gym pass or send an inquiry from your public studio page, full contact and payout details appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {vendorInteractions.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                    >
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge
+                            variant="outline"
+                            className={
+                              item.interactionType === "membership_purchase"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-xs"
+                                : "bg-blue-50 text-blue-700 border-blue-200 text-xs"
+                            }
                           >
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-                                <span className="font-semibold text-primary">
-                                  {reg.name.charAt(0)}
-                                </span>
-                              </div>
-                              <div>
-                                <p className="font-medium">{reg.name}</p>
-                                <p className="text-sm text-muted-foreground">{reg.program}</p>
-                              </div>
-                            </div>
-                            <span className="text-sm text-muted-foreground">{reg.time}</span>
-                          </div>
-                        ))}
+                            {item.interactionType === "membership_purchase"
+                              ? "Paid Membership"
+                              : "Service Inquiry"}
+                          </Badge>
+                          <span className="font-semibold text-sm text-slate-950">
+                            {item.actorName}
+                          </span>
+                          {item.actorEmail && (
+                            <span className="text-xs text-slate-500 truncate">{item.actorEmail}</span>
+                          )}
+                        </div>
+
+                        <p className="text-sm text-slate-700 break-words">{item.details}</p>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+                          <span>{new Date(item.createdAt).toLocaleString()}</span>
+                          {item.payment && (
+                            <span className="font-mono text-slate-500">
+                              Ref: {item.payment.reference}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </CardContent>
-                  </Card>
+
+                      <div className="flex sm:flex-col items-end justify-between gap-2 shrink-0">
+                        {item.payment && (
+                          <div className="text-right">
+                            <p className="text-sm font-bold text-emerald-700 tabular-nums">
+                              +{formatMoney(item.payment.netPayout, item.payment.currency)} net
+                            </p>
+                            <p className="text-[11px] text-slate-500 tabular-nums">
+                              Gross {formatMoney(item.payment.grossAmount, item.payment.currency)} · {item.payment.feePercent}% fee
+                            </p>
+                          </div>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setReportTarget({
+                              id: item.actorUserId || item.id,
+                              name: item.actorName || "Member",
+                              userId: item.actorUserId,
+                              context: `Vendor interaction (${currentVendor.business_name}): ${item.details}`,
+                            })
+                          }
+                          className="h-7 px-2 text-xs text-slate-500 hover:text-red-600"
+                        >
+                          <Flag className="w-3 h-3 mr-1" />
+                          Report
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </TabsContent>
+
+          {/* Tab 2: Pricing & Fees */}
+          <TabsContent value="pricing">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <form
+                onSubmit={handleSavePricing}
+                className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5"
+              >
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-950">Monthly Gym Membership Rate</h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Set the price shown on your studio detail page for instant member signups.
+                  </p>
                 </div>
 
-                {/* Quick Stats */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle>This Week</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-6">
-                    <div className="flex items-center justify-between">
-                      <span className="text-muted-foreground">New Members</span>
-                      <span className="font-semibold">+28</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-muted-foreground">Classes Held</span>
-                      <span className="font-semibold">42</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-muted-foreground">Total Attendance</span>
-                      <span className="font-semibold">512</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-muted-foreground">Avg. Rating</span>
-                      <span className="font-semibold">4.9 ⭐</span>
-                    </div>
-                  </CardContent>
-                </Card>
+                <div className="space-y-2">
+                  <Label htmlFor="plan-name">Membership Plan Name</Label>
+                  <Input
+                    id="plan-name"
+                    value={planName}
+                    onChange={(e) => setPlanName(e.target.value)}
+                    placeholder="Monthly All-Access"
+                    className="rounded-xl"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="membership-price">Monthly Rate</Label>
+                    <Input
+                      id="membership-price"
+                      type="number"
+                      min="1"
+                      step="any"
+                      value={membershipPrice}
+                      onChange={(e) => setMembershipPrice(e.target.value)}
+                      className="rounded-xl"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="membership-currency">Currency</Label>
+                    <Select value={currency} onValueChange={(v) => setCurrency(v as "NGN" | "USD")}>
+                      <SelectTrigger id="membership-currency" className="rounded-xl">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="NGN">NGN (₦)</SelectItem>
+                        <SelectItem value="USD">USD ($)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={savingPricing}
+                  className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl"
+                >
+                  <Save className="w-4 h-4 mr-2" />
+                  Save Pricing
+                </Button>
+              </form>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+                <div className="flex items-center gap-2 text-blue-600 text-xs font-semibold uppercase tracking-wider">
+                  <TrendingUp className="w-4 h-4" />
+                  Live Payout Simulation
+                </div>
+                <h3 className="text-lg font-semibold text-slate-950">Per-Membership Settlement</h3>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">Member Pays</span>
+                    <span className="font-semibold text-slate-950 tabular-nums">
+                      {formatMoney(previewFee.grossAmount, currency)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">OutGo Platform Deduction ({previewFee.feePercent}%)</span>
+                    <span className="text-red-600 font-medium tabular-nums">
+                      -{formatMoney(previewFee.platformFeeAmount, currency)}
+                    </span>
+                  </div>
+                  <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+                    <span className="font-semibold text-slate-950">Your Net Payout</span>
+                    <span className="text-lg font-bold text-emerald-700 tabular-nums">
+                      {formatMoney(previewFee.netPayout, currency)}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Platform percentage rates are managed centrally by OutGo Administrators to keep studio payouts predictable while supporting payment processing and booking protection.
+                </p>
               </div>
-            </TabsContent>
+            </div>
+          </TabsContent>
 
-            <TabsContent value="programs">
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between">
-                  <CardTitle>Your Programs</CardTitle>
-                  <Link to="/create">
-                    <Button size="sm" className="gap-2">
-                      <Plus className="h-4 w-4" />
-                      Add Program
-                    </Button>
-                  </Link>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
-                    {programs.map((program) => (
-                      <div
-                        key={program.id}
-                        className="flex items-center gap-4 p-4 border border-border rounded-xl hover:bg-muted/50 transition-colors"
-                      >
-                        <img
-                          src={program.image}
-                          alt={program.title}
-                          className="w-20 h-20 rounded-xl object-cover"
-                        />
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <h3 className="font-semibold">{program.title}</h3>
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                                program.status === "active"
-                                  ? "bg-green-100 text-green-700"
-                                  : "bg-yellow-100 text-yellow-700"
-                              }`}
-                            >
-                              {program.status}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                            <span className="flex items-center gap-1">
-                              <Clock className="h-4 w-4" />
-                              {program.schedule}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Users className="h-4 w-4" />
-                              {program.enrolled}/{program.capacity}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex gap-2">
-                          <Button variant="ghost" size="icon">
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDeleteProgram(program.id)}
-                          >
-                            <Trash2 className="h-4 w-4 text-destructive" />
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            </TabsContent>
-
-            <TabsContent value="members">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Member Management</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-muted-foreground text-center py-10">
-                    Member management features coming soon. You'll be able to view, manage, and communicate with all your members here.
+          {/* Tab 3: Edit Studio Details */}
+          <TabsContent value="profile">
+            <form
+              onSubmit={handleSaveProfile}
+              className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-950">Edit Public Studio Listing</h2>
+                  <p className="text-xs text-slate-500">
+                    Keep hours, contact channels, and services accurate for members discovering your venue.
                   </p>
-                </CardContent>
-              </Card>
-            </TabsContent>
+                </div>
+                <CheckCircle2 className="w-5 h-5 text-slate-300" />
+              </div>
 
-            <TabsContent value="analytics">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Analytics & Insights</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex items-center justify-center py-20">
-                    <div className="text-center">
-                      <BarChart3 className="h-16 w-16 mx-auto text-muted-foreground mb-4" />
-                      <p className="text-muted-foreground">
-                        Detailed analytics and insights coming soon. Track your program performance, member engagement, and revenue.
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </TabsContent>
-          </Tabs>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="edit-bname">Business Name *</Label>
+                  <Input
+                    id="edit-bname"
+                    value={editBusinessName}
+                    onChange={(e) => setEditBusinessName(e.target.value)}
+                    className="rounded-xl"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-city">City *</Label>
+                  <Input
+                    id="edit-city"
+                    value={editCity}
+                    onChange={(e) => setEditCity(e.target.value)}
+                    className="rounded-xl"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-address">Street Address</Label>
+                  <Input
+                    id="edit-address"
+                    value={editAddress}
+                    onChange={(e) => setEditAddress(e.target.value)}
+                    className="rounded-xl"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-hours">Operating Hours</Label>
+                  <Input
+                    id="edit-hours"
+                    value={editHours}
+                    onChange={(e) => setEditHours(e.target.value)}
+                    placeholder="Mon–Sat 6:00 AM – 9:00 PM"
+                    className="rounded-xl"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-phone">Phone Number</Label>
+                  <Input
+                    id="edit-phone"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="rounded-xl"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-website">Website</Label>
+                  <Input
+                    id="edit-website"
+                    value={editWebsite}
+                    onChange={(e) => setEditWebsite(e.target.value)}
+                    className="rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="edit-services">Services (comma-separated)</Label>
+                <Input
+                  id="edit-services"
+                  value={editServicesText}
+                  onChange={(e) => setEditServicesText(e.target.value)}
+                  placeholder="Strength Training, Reformer Pilates, Cold Plunge, Personal Coaching"
+                  className="rounded-xl"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="edit-desc">Description</Label>
+                <Textarea
+                  id="edit-desc"
+                  rows={4}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  className="rounded-xl"
+                />
+              </div>
+
+              <Button
+                type="submit"
+                disabled={savingProfile}
+                className="bg-slate-900 hover:bg-slate-800 text-white rounded-xl"
+              >
+                {savingProfile ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4 mr-2" />
+                )}
+                Update Studio Profile
+              </Button>
+            </form>
+          </TabsContent>
+        </Tabs>
         </div>
-      </section>
+      </div>
+
+      {reportTarget && (
+        <ReportModal
+          open={Boolean(reportTarget)}
+          onOpenChange={(open) => {
+            if (!open) setReportTarget(null);
+          }}
+          targetType="user"
+          targetId={reportTarget.id}
+          targetName={reportTarget.name}
+          targetUserId={reportTarget.userId}
+          context={reportTarget.context}
+        />
+      )}
     </Layout>
   );
-};
-
-export default VendorDashboard;
+}

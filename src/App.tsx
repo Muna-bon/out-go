@@ -12,6 +12,15 @@ import Events from "./pages/Events";
 import Vendors from "./pages/Vendors";
 import VendorSignup from "./pages/VendorSignup";
 import VendorDashboard from "./pages/VendorDashboard";
+import VendorDetail from "./pages/VendorDetail";
+import AdminRoute from "./components/AdminRoute";
+import AdminDashboard from "./pages/admin/AdminDashboard";
+import AdminUsers from "./pages/admin/AdminUsers";
+import AdminVendors from "./pages/admin/AdminVendors";
+import AdminEvents from "./pages/admin/AdminEvents";
+import AdminRevenue from "./pages/admin/AdminRevenue";
+import AdminModeration from "./pages/admin/AdminModeration";
+import AdminSettings from "./pages/admin/AdminSettings";
 import CreateActivity from "./pages/CreateActivity";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
@@ -48,6 +57,7 @@ const App = () => (
               <Route path="/activity/:id/confirmed" element={<ActivityConfirmed />} />
               <Route path="/events" element={<Events />} />
               <Route path="/vendors" element={<Vendors />} />
+              <Route path="/vendors/:id" element={<VendorDetail />} />
               <Route path="/vendor-signup" element={<VendorSignup />} />
               <Route path="/vendor-dashboard" element={<VendorDashboard />} />
               <Route path="/create" element={<CreateActivity />} />
@@ -68,6 +78,13 @@ const App = () => (
               <Route path="/terms" element={<TermsOfService />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/settings/notifications" element={<Settings />} />
+              <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
+              <Route path="/admin/users" element={<AdminRoute><AdminUsers /></AdminRoute>} />
+              <Route path="/admin/vendors" element={<AdminRoute><AdminVendors /></AdminRoute>} />
+              <Route path="/admin/events" element={<AdminRoute><AdminEvents /></AdminRoute>} />
+              <Route path="/admin/revenue" element={<AdminRoute><AdminRevenue /></AdminRoute>} />
+              <Route path="/admin/moderation" element={<AdminRoute><AdminModeration /></AdminRoute>} />
+              <Route path="/admin/settings" element={<AdminRoute><AdminSettings /></AdminRoute>} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
               <Route path="*" element={<NotFound />} />
             </Routes>

@@ -1,245 +1,264 @@
-import { useState } from "react";
-import { motion } from "framer-motion";
-import { Search, MapPin, Filter, Grid, List, Building2, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Layout from "@/components/layout/Layout";
+import VendorCard from "@/components/cards/VendorCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import VendorCard from "@/components/cards/VendorCard";
-import gymImage from "@/assets/activity-gym.jpg";
-import yogaImage from "@/assets/activity-yoga.jpg";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { supabase } from "@/integrations/supabase/client";
+import { useAdminStatus } from "@/hooks/useAdminStatus";
+import { readVendorPricingMeta } from "@/pages/VendorDetail";
+import { Building2, Loader2, MapPin, Plus, Search, Sparkles } from "lucide-react";
 
-const vendors = [
-  {
-    id: "1",
-    name: "FitLife Gym",
-    type: "Fitness Center",
-    image: gymImage,
-    location: "123 Main St, Downtown",
-    rating: 4.8,
-    reviewCount: 256,
-    hours: "5:00 AM - 11:00 PM",
-    verified: true,
-    services: ["Weight Training", "Cardio", "Group Classes", "Personal Training", "Sauna"],
-  },
-  {
-    id: "2",
-    name: "Zen Yoga Studio",
-    type: "Yoga & Wellness",
-    image: yogaImage,
-    location: "456 Peace Ave, Midtown",
-    rating: 4.9,
-    reviewCount: 189,
-    hours: "6:00 AM - 9:00 PM",
-    verified: true,
-    services: ["Hot Yoga", "Meditation", "Pilates", "Wellness Workshops"],
-  },
-  {
-    id: "3",
-    name: "PowerBox CrossFit",
-    type: "CrossFit Box",
-    image: gymImage,
-    location: "789 Strength Blvd",
-    rating: 4.7,
-    reviewCount: 142,
-    hours: "5:30 AM - 10:00 PM",
-    verified: true,
-    services: ["CrossFit", "Olympic Lifting", "HIIT", "Nutrition Coaching"],
-  },
-  {
-    id: "4",
-    name: "Balance Pilates",
-    type: "Pilates Studio",
-    image: yogaImage,
-    location: "321 Core Street",
-    rating: 4.6,
-    reviewCount: 98,
-    hours: "7:00 AM - 8:00 PM",
-    verified: false,
-    services: ["Mat Pilates", "Reformer", "Private Sessions"],
-  },
-  {
-    id: "5",
-    name: "Athletic Performance Center",
-    type: "Sports Training",
-    image: gymImage,
-    location: "555 Champion Way",
-    rating: 4.9,
-    reviewCount: 312,
-    hours: "6:00 AM - 10:00 PM",
-    verified: true,
-    services: ["Sports Training", "Physical Therapy", "Recovery", "Nutrition"],
-  },
-  {
-    id: "6",
-    name: "Mindful Movement",
-    type: "Wellness Center",
-    image: yogaImage,
-    location: "777 Serenity Lane",
-    rating: 4.8,
-    reviewCount: 176,
-    hours: "6:30 AM - 9:30 PM",
-    verified: true,
-    services: ["Yoga", "Tai Chi", "Massage", "Acupuncture", "Meditation"],
-  },
+interface DbVendor {
+  id: string;
+  owner_id?: string | null;
+  business_name: string;
+  business_type?: string | null;
+  address?: string | null;
+  city?: string | null;
+  operating_hours?: string | null;
+  services?: string[] | null;
+  description?: string | null;
+  status?: string | null;
+  created_at?: string | null;
+}
+
+const CATEGORY_OPTIONS = [
+  { value: "all", label: "All Categories" },
+  { value: "Gym", label: "Gyms & Training" },
+  { value: "Studio", label: "Yoga & Pilates Studios" },
+  { value: "Wellness", label: "Wellness & Recovery" },
+  { value: "Sports", label: "Sports & Courts" },
+  { value: "Club", label: "Running & Outdoor Clubs" },
 ];
 
-const Vendors = () => {
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+export default function Vendors() {
+  const { user } = useAdminStatus();
+  const [vendors, setVendors] = useState<DbVendor[]>([]);
+  const [pendingOwnCount, setPendingOwnCount] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [cityFilter, setCityFilter] = useState("all");
 
-  const filteredVendors = vendors.filter((v) =>
-    v.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    v.type.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  useEffect(() => {
+    let mounted = true;
+    const loadVendors = async () => {
+      setLoading(true);
+      const { data, error } = await supabase
+        .from("vendors")
+        .select("*")
+        .in("status", ["active", "approved"])
+        .order("created_at", { ascending: false });
+
+      if (!mounted) return;
+      if (!error && Array.isArray(data)) {
+        setVendors(data as DbVendor[]);
+      }
+
+      if (user?.id) {
+        const { count } = await supabase
+          .from("vendors")
+          .select("id", { count: "exact", head: true })
+          .eq("owner_id", user.id)
+          .eq("status", "pending");
+        if (mounted) setPendingOwnCount(count || 0);
+      }
+
+      if (mounted) setLoading(false);
+    };
+    loadVendors();
+    return () => {
+      mounted = false;
+    };
+  }, [user?.id]);
+
+  const availableCities = useMemo(() => {
+    const set = new Set<string>();
+    vendors.forEach((v) => {
+      if (v.city && v.city.trim()) set.add(v.city.trim());
+    });
+    return Array.from(set).sort();
+  }, [vendors]);
+
+  const filteredVendors = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return vendors.filter((v) => {
+      const matchesCity = cityFilter === "all" || (v.city || "").toLowerCase() === cityFilter.toLowerCase();
+      const typeStr = (v.business_type || "").toLowerCase();
+      const matchesCategory = categoryFilter === "all" || typeStr.includes(categoryFilter.toLowerCase());
+      const serviceText = Array.isArray(v.services) ? v.services.join(" ").toLowerCase() : "";
+      const matchesQuery =
+        !q ||
+        v.business_name.toLowerCase().includes(q) ||
+        (v.description || "").toLowerCase().includes(q) ||
+        (v.city || "").toLowerCase().includes(q) ||
+        typeStr.includes(q) ||
+        serviceText.includes(q);
+      return matchesCity && matchesCategory && matchesQuery;
+    });
+  }, [vendors, searchQuery, categoryFilter, cityFilter]);
 
   return (
     <Layout>
-      {/* Header */}
-      <section className="py-12 bg-muted/30">
-        <div className="container-app">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8"
-          >
-            <div>
-              <h1 className="text-3xl md:text-4xl font-bold mb-2">
-                Gyms & Fitness Partners
-              </h1>
-              <p className="text-muted-foreground text-lg">
-                Find verified gyms, studios, and wellness centers near you
-              </p>
+      <div className="bg-slate-50/70 min-h-screen py-8 sm:py-10 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto w-full space-y-8">
+        {/* Header */}
+        <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-blue-600">
+              <Building2 className="w-4 h-4" />
+              Partner Gyms & Studios
             </div>
-            <Link to="/vendor-signup">
-              <Button size="lg" variant="secondary" className="gap-2">
-                <Building2 className="h-5 w-5" />
-                Become a Partner
-              </Button>
-            </Link>
-          </motion.div>
-
-          {/* Search */}
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
-              <Input
-                placeholder="Search gyms, studios, or services..."
-                className="pl-10 h-12 bg-background"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-            </div>
-            <div className="relative sm:w-48">
-              <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
-              <Input
-                placeholder="Location"
-                className="pl-10 h-12 bg-background"
-              />
-            </div>
-            <Button size="lg" className="h-12 px-8">
-              Search
-            </Button>
-          </div>
-        </div>
-      </section>
-
-      {/* Content */}
-      <section className="py-10">
-        <div className="container-app">
-          <div className="flex items-center justify-between mb-6">
-            <Tabs defaultValue="all" className="flex-1">
-              <TabsList>
-                <TabsTrigger value="all">All Partners</TabsTrigger>
-                <TabsTrigger value="gyms">Gyms</TabsTrigger>
-                <TabsTrigger value="studios">Studios</TabsTrigger>
-                <TabsTrigger value="wellness">Wellness</TabsTrigger>
-              </TabsList>
-            </Tabs>
-            
-            <div className="flex items-center gap-3">
-              <div className="flex items-center border border-border rounded-lg">
-                <Button
-                  variant={viewMode === "grid" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8 rounded-r-none"
-                  onClick={() => setViewMode("grid")}
-                >
-                  <Grid className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant={viewMode === "list" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8 rounded-l-none"
-                  onClick={() => setViewMode("list")}
-                >
-                  <List className="h-4 w-4" />
-                </Button>
-              </div>
-              <Button variant="outline" size="sm" className="gap-2">
-                <Filter className="h-4 w-4" />
-                Filters
-              </Button>
-            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950">
+              Trusted spaces to train, recover, and connect
+            </h1>
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+              Explore verified gyms, studios, and athletic clubs. Purchase monthly memberships directly or inquire about coaching and drop-in sessions.
+            </p>
           </div>
 
-          <p className="text-muted-foreground mb-6">
-            Showing <span className="font-semibold text-foreground">{filteredVendors.length}</span> partners near you
-          </p>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {user && (
+              <Button asChild variant="outline" className="rounded-xl border-slate-200">
+                <Link to="/vendor-dashboard">Vendor Portal</Link>
+              </Button>
+            )}
+            <Button asChild className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl">
+              <Link to="/vendor-signup">
+                <Plus className="w-4 h-4 mr-1.5" />
+                Partner With OutGo
+              </Link>
+            </Button>
+          </div>
+        </section>
 
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className={`grid gap-6 ${
-              viewMode === "grid"
-                ? "md:grid-cols-2 lg:grid-cols-3"
-                : "grid-cols-1"
-            }`}
-          >
-            {filteredVendors.map((vendor, index) => (
-              <motion.div
-                key={vendor.id}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.05 }}
-              >
-                <VendorCard {...vendor} />
-              </motion.div>
-            ))}
-          </motion.div>
+        {pendingOwnCount > 0 && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-amber-950">
+            <div className="flex items-start gap-2.5">
+              <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                You have {pendingOwnCount} partner studio application awaiting admin verification. Once approved, it appears publicly here.
+              </span>
+            </div>
+            <Button asChild size="sm" variant="outline" className="bg-white border-amber-300 shrink-0">
+              <Link to="/vendor-dashboard">View Studio Status</Link>
+            </Button>
+          </div>
+        )}
 
-          {filteredVendors.length === 0 && (
-            <div className="text-center py-20">
-              <p className="text-muted-foreground text-lg mb-4">
-                No partners found matching your search.
+        {/* Filter Bar */}
+        <section className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-6 relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search gyms, pilates, recovery, or city..."
+              className="pl-10 bg-white border-slate-200 rounded-xl h-11"
+            />
+          </div>
+
+          <div className="sm:col-span-3">
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger className="bg-white border-slate-200 rounded-xl h-11">
+                <SelectValue placeholder="Category" />
+              </SelectTrigger>
+              <SelectContent>
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="sm:col-span-3">
+            <Select value={cityFilter} onValueChange={setCityFilter}>
+              <SelectTrigger className="bg-white border-slate-200 rounded-xl h-11">
+                <div className="flex items-center gap-2 truncate">
+                  <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
+                  <SelectValue placeholder="All Cities" />
+                </div>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Cities</SelectItem>
+                {availableCities.map((city) => (
+                  <SelectItem key={city} value={city}>
+                    {city}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </section>
+
+        {/* Results */}
+        {loading ? (
+          <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500">
+            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+            <p className="text-sm font-medium">Loading verified partner venues...</p>
+          </div>
+        ) : filteredVendors.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mx-auto">
+              <Building2 className="w-6 h-6 text-slate-500" />
+            </div>
+            <div className="space-y-1 max-w-md mx-auto">
+              <h2 className="text-lg font-semibold text-slate-950">No matching partner studios yet</h2>
+              <p className="text-sm text-slate-600">
+                {vendors.length === 0
+                  ? "Be the first gym, fitness studio, or wellness space in your area to register on OutGo."
+                  : "Try clearing one of your search filters or exploring all cities."}
               </p>
-              <Button variant="outline" onClick={() => setSearchQuery("")}>
-                Clear Search
+            </div>
+            <div className="flex flex-wrap justify-center gap-3 pt-1">
+              {vendors.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setCategoryFilter("all");
+                    setCityFilter("all");
+                  }}
+                  className="rounded-xl"
+                >
+                  Clear Filters
+                </Button>
+              )}
+              <Button asChild className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl">
+                <Link to="/vendor-signup">List Your Studio</Link>
               </Button>
             </div>
-          )}
+          </div>
+        ) : (
+          <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filteredVendors.map((vendor) => {
+              const pricing = readVendorPricingMeta(vendor.id);
+              return (
+                <VendorCard
+                  key={vendor.id}
+                  id={vendor.id}
+                  businessName={vendor.business_name}
+                  businessType={vendor.business_type || "Partner Studio"}
+                  description={vendor.description || ""}
+                  city={vendor.city || ""}
+                  address={vendor.address || ""}
+                  operatingHours={vendor.operating_hours || ""}
+                  services={Array.isArray(vendor.services) ? vendor.services : []}
+                  membershipPrice={pricing.membershipPrice}
+                  currency={pricing.currency}
+                  verified={vendor.status === "active" || vendor.status === "approved"}
+                />
+              );
+            })}
+          </section>
+        )}
         </div>
-      </section>
-
-      {/* CTA Section */}
-      <section className="py-16 bg-secondary text-secondary-foreground">
-        <div className="container-app text-center">
-          <h2 className="text-2xl md:text-3xl font-bold mb-4">
-            Own a Gym or Wellness Business?
-          </h2>
-          <p className="text-secondary-foreground/80 mb-8 max-w-2xl mx-auto">
-            Partner with OutGo to reach thousands of fitness enthusiasts. List your programs, manage registrations, and grow your community.
-          </p>
-          <Link to="/vendor-signup">
-            <Button size="lg" className="bg-background text-secondary hover:bg-background/90">
-              Apply to Become a Partner
-            </Button>
-          </Link>
-        </div>
-      </section>
+      </div>
     </Layout>
   );
-};
-
-export default Vendors;
+}

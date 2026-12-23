@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { MapPin, Clock, Zap, Star, MessageCircle, UserPlus, Check, RefreshCw, ArrowUpRight } from "lucide-react";
+import { MapPin, Clock, Zap, Star, MessageCircle, UserPlus, Check, RefreshCw, ArrowUpRight, Flag } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,7 +15,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { requireCompleteProfile, getCachedUserProfile } from "@/utils/profileValidation";
+import { moderateContent, logSafetyFlag } from "@/utils/moderation";
+import { useAdminStatus } from "@/hooks/useAdminStatus";
 import PartnerChatDialog from "@/components/dialogs/PartnerChatDialog";
+import ReportModal from "@/components/modals/ReportModal";
 
 interface PartnerCardProps {
   id: string;
@@ -34,6 +37,7 @@ interface PartnerCardProps {
   isOnline: boolean;
   relationshipStatus?: "sent" | "incoming" | "accepted" | null;
   relationshipRequestId?: string;
+  unreadCount?: number;
   onRelationshipChanged?: () => void;
 }
 
@@ -54,21 +58,30 @@ const PartnerCard = ({
   isOnline,
   relationshipStatus = null,
   relationshipRequestId,
+  unreadCount = 0,
   onRelationshipChanged,
 }: PartnerCardProps) => {
   const [showRequestDialog, setShowRequestDialog] = useState(false);
   const [showChatDialog, setShowChatDialog] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
   const [message, setMessage] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [status, setStatus] = useState<"sent" | "incoming" | "accepted" | null>(
     relationshipStatus
   );
+  const { isSuspended } = useAdminStatus();
 
   useEffect(() => {
     setStatus(relationshipStatus);
   }, [relationshipStatus]);
 
   const handleOpenRequest = () => {
+    if (isSuspended) {
+      toast.error("Account suspended", {
+        description: "You cannot send pairing invites while your account is suspended.",
+      });
+      return;
+    }
     requireCompleteProfile("request an activity partner", () => {
       setShowRequestDialog(true);
     });
@@ -104,16 +117,14 @@ const PartnerCard = ({
           await supabase.from("notifications").insert({
             user_id: id,
             type: "pairing",
-            title: "Pairing Request Accepted! 🎉",
-            message: `${myName} accepted your pairing request. You are now connected!`,
+            title: "Pairing Request Accepted",
+            message: `${myName} accepted your pairing request. You can now message and schedule sessions.`,
             link: "/my-pairings",
           });
         } catch {}
 
         setStatus("accepted");
-        toast.success(`You are now paired with ${name}!`, {
-          description: "You can now message each other and schedule workout sessions.",
-        });
+        toast.success(`You are now paired with ${name}!`);
         if (onRelationshipChanged) onRelationshipChanged();
       } catch (err: any) {
         toast.error(err?.message || "Failed to accept invite.");
@@ -127,6 +138,22 @@ const PartnerCard = ({
     const trimmedMessage =
       message.trim() ||
       `Hi ${name}! I saw your profile on OutGo and would love to pair up for ${activityType.toLowerCase()}.`;
+
+    // Safety check on intro message
+    const safety = moderateContent(trimmedMessage);
+    if (!safety.allowed) {
+      await logSafetyFlag({
+        context: `Pairing Request to ${name}`,
+        content: trimmedMessage,
+        category: safety.category || "Blocked Content",
+        targetType: "message",
+        targetId: id,
+      });
+      toast.error("Intro message blocked", {
+        description: safety.reason || "Please keep pairing messages respectful and fitness-focused.",
+      });
+      return;
+    }
 
     setIsSending(true);
     try {
@@ -146,7 +173,7 @@ const PartnerCard = ({
         return;
       }
 
-      // Ensure sender has a row in public.profiles so foreign key constraint succeeds
+      // Ensure sender has a row in public.profiles
       const cached = getCachedUserProfile(user.id);
       const meta = user.user_metadata || {};
       try {
@@ -166,11 +193,8 @@ const PartnerCard = ({
             interests: meta.interests || cached?.interests || [],
           });
         }
-      } catch (profileEnsureErr) {
-        console.warn("Profile ensure check warning:", profileEnsureErr);
-      }
+      } catch {}
 
-      // Check existing relationship in either direction to prevent duplicate invites
       const { data: existingReq } = await supabase
         .from("pairing_requests")
         .select("id, status, sender_id")
@@ -208,6 +232,16 @@ const PartnerCard = ({
         throw new Error(insertErr.message || "Could not send pairing request.");
       }
 
+      // Mirror first intro message directly into public.messages so both sender & receiver see full chat history from start to finish
+      try {
+        await supabase.from("messages").insert({
+          sender_id: user.id,
+          receiver_id: id,
+          message: trimmedMessage,
+          read: false,
+        });
+      } catch {}
+
       setStatus("sent");
       setShowRequestDialog(false);
       setMessage("");
@@ -232,20 +266,19 @@ const PartnerCard = ({
   return (
     <>
       <motion.div
-        whileHover={{ y: -4 }}
-        className="card-elevated p-6 relative overflow-hidden group flex flex-col h-full justify-between"
+        whileHover={{ y: -3 }}
+        className="card-elevated p-5 sm:p-6 relative overflow-hidden group flex flex-col h-full justify-between border border-border/80"
       >
         <div>
           {/* Top Status Row */}
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between gap-2 mb-4">
             <Badge variant="outline" className="text-[11px] bg-primary/5 text-primary border-primary/20">
               Verified Member
             </Badge>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               {isOnline && (
                 <div className="flex items-center gap-1.5">
                   <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                   </span>
                   <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">Active</span>
@@ -259,33 +292,42 @@ const PartnerCard = ({
                 Profile
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
+              <button
+                type="button"
+                onClick={() => setShowReportModal(true)}
+                className="text-muted-foreground hover:text-destructive p-1 rounded-md transition-colors"
+                title={`Report ${name}`}
+                aria-label={`Report ${name}`}
+              >
+                <Flag className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
 
           {/* Avatar & Basic Info */}
-          <Link to={`/partner/${id}`} className="flex items-start gap-4 mb-4 group/profile">
+          <Link to={`/partner/${id}`} className="flex items-start gap-3.5 mb-4 group/profile min-w-0">
             <div className="relative shrink-0">
               {avatar ? (
                 <img
                   src={avatar}
                   alt={name}
-                  className="w-16 h-16 rounded-2xl object-cover ring-2 ring-border"
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover ring-1 ring-border"
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground text-xl font-bold shadow-sm">
+                <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-primary text-primary-foreground flex items-center justify-center text-xl font-bold shadow-sm">
                   {name.charAt(0).toUpperCase()}
                 </div>
               )}
             </div>
             <div className="flex-1 min-w-0">
-              <h3 className="font-semibold text-lg truncate group-hover/profile:text-primary transition-colors">
+              <h3 className="font-semibold text-base sm:text-lg truncate group-hover/profile:text-primary transition-colors">
                 {name}
               </h3>
-              <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <div className="flex items-center gap-1.5 text-xs sm:text-sm text-muted-foreground min-w-0">
                 {age ? (
                   <>
-                    <span>{age} yrs</span>
+                    <span className="shrink-0">{age} yrs</span>
                     <span>•</span>
                   </>
                 ) : null}
@@ -295,8 +337,8 @@ const PartnerCard = ({
                 </div>
               </div>
               <div className="flex items-center gap-1 mt-1">
-                <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
-                <span className="text-sm font-medium">{rating.toFixed(1)}</span>
+                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                <span className="text-xs sm:text-sm font-medium">{rating.toFixed(1)}</span>
                 <span className="text-xs text-muted-foreground">
                   ({completedPairings} pairing{completedPairings === 1 ? "" : "s"})
                 </span>
@@ -305,25 +347,25 @@ const PartnerCard = ({
           </Link>
 
           {/* Activity Info */}
-          <div className="flex flex-wrap gap-2 mb-4">
-            <Badge variant="outline" className="bg-primary/5 border-primary/20 text-primary">
+          <div className="flex flex-wrap gap-1.5 mb-4">
+            <Badge variant="outline" className="bg-primary/5 border-primary/20 text-primary text-xs">
               {activityType}
             </Badge>
-            <Badge variant="outline" className={paceColorClass}>
+            <Badge variant="outline" className={`${paceColorClass} text-xs`}>
               <Zap className="h-3 w-3 mr-1" />
               {pace}
             </Badge>
-            <Badge variant="outline" className="bg-muted/60 border-border text-foreground/80">
+            <Badge variant="outline" className="bg-muted/60 border-border text-foreground/80 text-xs">
               <Clock className="h-3 w-3 mr-1 text-primary" />
               {preferredTime}
             </Badge>
           </div>
 
           {/* Bio */}
-          <p className="text-sm text-muted-foreground mb-4 line-clamp-2">{bio}</p>
+          <p className="text-sm text-muted-foreground mb-4 line-clamp-2 break-words">{bio}</p>
 
           {/* Interests */}
-          <div className="flex flex-wrap gap-1.5 mb-6">
+          <div className="flex flex-wrap gap-1.5 mb-5">
             {interests.map((interest) => (
               <span
                 key={interest}
@@ -336,28 +378,28 @@ const PartnerCard = ({
         </div>
 
         {/* Actions */}
-        <div className="flex gap-2 pt-2 border-t border-border/60">
+        <div className="flex gap-2 pt-3 border-t border-border/60">
           {status === "accepted" ? (
             <Button
               variant="outline"
-              className="flex-1 text-primary border-primary/30 bg-primary/5"
+              className="flex-1 text-primary border-primary/30 bg-primary/5 h-10"
               onClick={handleOpenChat}
             >
               <Check className="h-4 w-4 mr-2" />
               Paired • Message
             </Button>
           ) : status === "incoming" ? (
-            <Button className="flex-1 gap-2" onClick={handleAcceptIncoming} disabled={isSending}>
+            <Button className="flex-1 gap-2 h-10" onClick={handleAcceptIncoming} disabled={isSending}>
               <Check className="h-4 w-4" />
               {isSending ? "Accepting..." : "Accept Invite"}
             </Button>
           ) : status === "sent" ? (
-            <Button variant="outline" className="flex-1 text-muted-foreground" disabled>
+            <Button variant="outline" className="flex-1 text-muted-foreground h-10" disabled>
               <Check className="h-4 w-4 mr-2" />
               Request Sent
             </Button>
           ) : (
-            <Button className="flex-1" onClick={handleOpenRequest}>
+            <Button className="flex-1 h-10" onClick={handleOpenRequest}>
               <UserPlus className="h-4 w-4 mr-2" />
               Request Pairing
             </Button>
@@ -366,17 +408,24 @@ const PartnerCard = ({
             variant="outline"
             size="icon"
             onClick={handleOpenChat}
+            className="relative h-10 w-10 shrink-0"
             title={`Message ${name}`}
             aria-label={`Message ${name}`}
           >
             <MessageCircle className="h-4 w-4" />
+            {unreadCount > 0 && (
+              <span
+                className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-background animate-pulse"
+                aria-label="Unread message"
+              />
+            )}
           </Button>
         </div>
       </motion.div>
 
       {/* Request Pairing Dialog */}
       <Dialog open={showRequestDialog} onOpenChange={setShowRequestDialog}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle>Send Pairing Request to {name}</DialogTitle>
             <DialogDescription>
@@ -388,13 +437,13 @@ const PartnerCard = ({
               {avatar ? (
                 <img src={avatar} alt={name} className="w-12 h-12 rounded-xl object-cover" />
               ) : (
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-primary-foreground font-bold">
+                <div className="w-12 h-12 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-bold">
                   {name.charAt(0).toUpperCase()}
                 </div>
               )}
-              <div>
-                <p className="font-medium">{name}</p>
-                <p className="text-sm text-muted-foreground">
+              <div className="min-w-0">
+                <p className="font-medium truncate">{name}</p>
+                <p className="text-sm text-muted-foreground truncate">
                   {activityType} • {pace} pace • {preferredTime}
                 </p>
               </div>
@@ -440,6 +489,17 @@ const PartnerCard = ({
           activityType,
           location: location || distance,
         }}
+      />
+
+      {/* Report Modal */}
+      <ReportModal
+        open={showReportModal}
+        onOpenChange={setShowReportModal}
+        targetType="user"
+        targetId={id}
+        targetName={name}
+        targetUserId={id}
+        context="Find Partner Directory"
       />
     </>
   );

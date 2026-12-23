@@ -24,8 +24,12 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { requireCompleteProfile } from "@/utils/profileValidation";
+import { moderateContent, logSafetyFlag } from "@/utils/moderation";
+import { useUnreadMessages } from "@/hooks/useUnreadMessages";
 import PartnerChatDialog from "@/components/dialogs/PartnerChatDialog";
+import ReportModal from "@/components/modals/ReportModal";
 import { toast } from "sonner";
+import { Flag } from "lucide-react";
 
 const PartnerDetail = () => {
   const { id } = useParams<{ id: string }>();
@@ -36,8 +40,10 @@ const PartnerDetail = () => {
   const [relId, setRelId] = useState<string | null>(null);
   const [showRequestDialog, setShowRequestDialog] = useState(false);
   const [showChatDialog, setShowChatDialog] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
   const [message, setMessage] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const { unreadBySender } = useUnreadMessages();
 
   const loadPartner = useCallback(async () => {
     if (!id) return;
@@ -122,6 +128,23 @@ const PartnerDetail = () => {
 
   const handleSendRequest = async () => {
     if (!partner) return;
+    const finalMsg =
+      message.trim() ||
+      `Hi ${partner.name}! I'd love to pair up with you on OutGo for activities near ${partner.location || "our city"}.`;
+
+    const check = moderateContent(finalMsg);
+    if (!check.allowed) {
+      await logSafetyFlag({
+        context: `Partner Request to ${partner.name}`,
+        content: finalMsg,
+        category: check.category || "Blocked Content",
+        targetType: "message",
+        targetId: partner.id,
+      });
+      toast.error("Message blocked for safety", { description: check.reason });
+      return;
+    }
+
     setIsSending(true);
     try {
       const {
@@ -132,10 +155,6 @@ const PartnerDetail = () => {
         return;
       }
 
-      const finalMsg =
-        message.trim() ||
-        `Hi ${partner.name}! I'd love to pair up with you on OutGo for activities near ${partner.location || "our city"}.`;
-
       const { error } = await supabase.from("pairing_requests").insert({
         sender_id: user.id,
         receiver_id: partner.id,
@@ -144,6 +163,16 @@ const PartnerDetail = () => {
       });
 
       if (error) throw error;
+
+      // Mirror initial invite message into public.messages so full chat history appears from message #1
+      try {
+        await supabase.from("messages").insert({
+          sender_id: user.id,
+          receiver_id: partner.id,
+          message: finalMsg,
+          read: false,
+        });
+      } catch {}
 
       setShowRequestDialog(false);
       setMessage("");
@@ -262,13 +291,24 @@ const PartnerDetail = () => {
 
                   <Button
                     variant="outline"
-                    className="gap-2"
+                    className="gap-2 relative"
                     onClick={() =>
                       requireCompleteProfile(`message ${displayName}`, () => setShowChatDialog(true))
                     }
                   >
                     <MessageCircle className="h-4 w-4" />
                     Message
+                    {(unreadBySender[partner.id] || 0) > 0 && (
+                      <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
+                    )}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="gap-2 text-muted-foreground hover:text-destructive"
+                    onClick={() => setShowReportModal(true)}
+                  >
+                    <Flag className="h-4 w-4" />
+                    Report
                   </Button>
                 </div>
               </div>
@@ -362,6 +402,16 @@ const PartnerDetail = () => {
           activityType,
           location: partner.location,
         }}
+      />
+
+      <ReportModal
+        open={showReportModal}
+        onOpenChange={setShowReportModal}
+        targetType="user"
+        targetId={partner.id}
+        targetName={displayName}
+        targetUserId={partner.id}
+        context="Partner Profile Page"
       />
     </Layout>
   );

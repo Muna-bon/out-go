@@ -27,6 +27,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
 import { requireCompleteProfile } from "@/utils/profileValidation";
+import { moderateContent, logSafetyFlag } from "@/utils/moderation";
+import { calculateFeeBreakdown, formatMoney, getPlatformFeeConfig } from "@/lib/payments";
 import { toast } from "sonner";
 import {
   Select,
@@ -81,6 +83,8 @@ const formSchema = z.object({
   time: z.string().min(1, "Please select a start time"),
   duration: z.string().min(1, "Please select expected duration"),
   maxParticipants: z.string().optional(),
+  pricingType: z.enum(["free", "paid"]).default("free"),
+  price: z.string().optional(),
   isRecurring: z.boolean().default(false),
 });
 
@@ -96,6 +100,8 @@ const CreateActivity = () => {
   const { location: detectedLocation, isLocating, detectLocation } = useUserLocation();
   const navigate = useNavigate();
 
+  const feeConfig = getPlatformFeeConfig();
+
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     mode: "onChange",
@@ -104,14 +110,20 @@ const CreateActivity = () => {
       description: "",
       category: "",
       activityType: "informal",
-      location: detectedLocation || "",
+      location: detectedLocation && detectedLocation !== "Detecting location..." ? detectedLocation : "",
       date: "",
       time: "",
       duration: "60",
-      maxParticipants: "",
+      maxParticipants: "20",
+      pricingType: "free",
+      price: "",
       isRecurring: false,
     },
   });
+
+  const watchedPricingType = form.watch("pricingType");
+  const watchedPrice = parseFloat(form.watch("price") || "0") || 0;
+  const feePreview = calculateFeeBreakdown(watchedPrice, "activity_ticket");
 
   // Check user session
   useEffect(() => {
@@ -187,21 +199,55 @@ const CreateActivity = () => {
     }
   };
 
-  // Step-by-step validation
+  // Strictly block advancing unless all compulsory details on the current step pass validation
   const handleContinue = async () => {
     if (step === 1) {
       const valid = await form.trigger(["title", "description", "category", "activityType"]);
       if (!valid) {
-        toast.error("Please complete the required fields in Basic Info.");
+        toast.error("Complete compulsory fields", {
+          description: "Please fill in Title, Description (10+ characters), Category, and Format before continuing.",
+        });
         return;
       }
+
+      const titleVal = form.getValues("title");
+      const descVal = form.getValues("description");
+      const safety = moderateContent(`${titleVal} ${descVal}`);
+      if (!safety.allowed) {
+        await logSafetyFlag({
+          context: "Create Activity Form",
+          content: `${titleVal} — ${descVal}`,
+          category: safety.category || "Inappropriate Listing",
+          targetType: "activity",
+        });
+        toast.error("Content blocked for safety", {
+          description: safety.reason || "Activity details must comply with OutGo safety guidelines.",
+        });
+        return;
+      }
+
       setStep(2);
     } else if (step === 2) {
       const valid = await form.trigger(["location", "date", "time", "duration"]);
-      if (!valid) {
-        toast.error("Please fill in location, date, time, and duration.");
+      const loc = (form.getValues("location") || "").trim();
+      const pricingType = form.getValues("pricingType");
+      const numericPrice = parseFloat(form.getValues("price") || "0") || 0;
+
+      if (!valid || !loc || loc === "Detecting location...") {
+        toast.error("Complete compulsory schedule & location fields", {
+          description: "Location, Date, Time, and Duration are required to proceed.",
+        });
         return;
       }
+
+      if (pricingType === "paid" && numericPrice <= 0) {
+        form.setError("price", { message: "Please enter a valid price greater than 0" });
+        toast.error("Enter ticket price", {
+          description: "Paid activities require a ticket price greater than 0.",
+        });
+        return;
+      }
+
       setStep(3);
     }
   };
@@ -214,7 +260,43 @@ const CreateActivity = () => {
 
     try {
       const selectedImage = coverImage || categoryDefaultImages[values.category] || runningImg;
-      const activityId = "act-" + Date.now();
+      const numericPrice =
+        values.pricingType === "paid" ? Math.max(0, parseFloat(values.price || "0") || 0) : 0;
+
+      let activityId = "act-" + Date.now();
+      const hostName =
+        activeUser?.user_metadata?.full_name || activeUser?.user_metadata?.name || "Host";
+
+      // Persist to Supabase events table first to capture canonical UUID
+      if (activeUser?.id) {
+        try {
+          const { data: dbEvent } = await supabase
+            .from("events")
+            .insert({
+              title: values.title.trim(),
+              description: values.description.trim(),
+              category: values.category,
+              location: values.location.trim(),
+              date: values.date,
+              time: values.time,
+              capacity: values.maxParticipants ? parseInt(values.maxParticipants) : 20,
+              registered: 1,
+              price: numericPrice,
+              organizer: hostName,
+              image_url: coverImage || null,
+              created_by: activeUser.id,
+              is_recurring: values.isRecurring,
+            })
+            .select()
+            .single();
+
+          if (dbEvent?.id) {
+            activityId = dbEvent.id;
+          }
+        } catch (err) {
+          // fallback handled below
+        }
+      }
 
       const newActivity = {
         id: activityId,
@@ -228,51 +310,28 @@ const CreateActivity = () => {
         duration: values.duration,
         maxParticipants: values.maxParticipants ? parseInt(values.maxParticipants) : 20,
         participants: 1,
+        price: numericPrice,
         isRecurring: values.isRecurring,
         image: selectedImage,
         createdAt: new Date().toISOString(),
         organizer: {
           id: activeUser?.id || "host",
-          name: activeUser?.user_metadata?.full_name || activeUser?.user_metadata?.name || "Host",
+          name: hostName,
           avatar: activeUser?.user_metadata?.avatar_url || null,
         },
       };
 
-      // Store in localStorage for instant rendering in discover & my-activities
       const existingKey = "outgo_user_created_activities";
       const stored = localStorage.getItem(existingKey);
       const parsed = stored ? JSON.parse(stored) : [];
       parsed.unshift(newActivity);
       localStorage.setItem(existingKey, JSON.stringify(parsed));
 
-      // Persist to Supabase events table (real Postgres persistence)
-      if (activeUser?.id) {
-        try {
-          await supabase.from("events").insert({
-            title: newActivity.title,
-            description: newActivity.description,
-            category: newActivity.category,
-            location: newActivity.location,
-            date: newActivity.date,
-            time: newActivity.time,
-            capacity: newActivity.maxParticipants,
-            registered: 1,
-            price: 0,
-            organizer: newActivity.organizer.name,
-            image_url: coverImage || null,
-            created_by: activeUser.id,
-            is_recurring: newActivity.isRecurring,
-          });
-        } catch (err) {
-          // local persistence fallback remains intact
-        }
-      }
-
-      toast.success("Activity Published Successfully! 🎉", {
-        description: `"${values.title}" is now visible to members in your city.`,
+      toast.success("Activity Published Successfully!", {
+        description: `"${values.title}" is now live and open for registrations.`,
       });
 
-      navigate("/my-activities");
+      navigate("/my-activities?tab=created");
     } catch (err: any) {
       toast.error(err?.message || "Failed to create activity.");
     } finally {
@@ -610,6 +669,87 @@ const CreateActivity = () => {
                             </FormItem>
                           )}
                         />
+                      </div>
+
+                      {/* Activity Pricing (Free vs Paid with Platform Fee Breakdown) */}
+                      <div className="rounded-2xl border border-border p-4 sm:p-5 bg-muted/20 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <Label className="text-sm font-semibold">Activity Pricing *</Label>
+                            <p className="text-xs text-muted-foreground">
+                              Charge for paid workshops/classes or host for free.
+                            </p>
+                          </div>
+                          <div className="flex rounded-xl border border-border bg-background p-1 w-fit">
+                            <button
+                              type="button"
+                              onClick={() => form.setValue("pricingType", "free")}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                                watchedPricingType === "free"
+                                  ? "bg-primary text-primary-foreground"
+                                  : "text-muted-foreground hover:text-foreground"
+                              }`}
+                            >
+                              Free
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => form.setValue("pricingType", "paid")}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                                watchedPricingType === "paid"
+                                  ? "bg-primary text-primary-foreground"
+                                  : "text-muted-foreground hover:text-foreground"
+                              }`}
+                            >
+                              Paid Ticket
+                            </button>
+                          </div>
+                        </div>
+
+                        {watchedPricingType === "paid" && (
+                          <div className="space-y-3 pt-2 border-t border-border/60">
+                            <FormField
+                              control={form.control}
+                              name="price"
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel className="text-xs font-semibold">
+                                    Ticket Price ({feeConfig.currency}) *
+                                  </FormLabel>
+                                  <FormControl>
+                                    <Input
+                                      type="number"
+                                      min="1"
+                                      step="any"
+                                      placeholder={feeConfig.currency === "NGN" ? "e.g. 5000" : "e.g. 25"}
+                                      className="h-11 bg-background"
+                                      {...field}
+                                    />
+                                  </FormControl>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+                            {watchedPrice > 0 && (
+                              <div className="rounded-xl bg-background border border-border p-3 text-xs space-y-1">
+                                <div className="flex justify-between text-muted-foreground">
+                                  <span>Attendee Ticket Price</span>
+                                  <span className="font-medium text-foreground">
+                                    {formatMoney(watchedPrice, feeConfig.currency)}
+                                  </span>
+                                </div>
+                                <div className="flex justify-between text-muted-foreground">
+                                  <span>OutGo Platform Fee ({feePreview.feePercent}%)</span>
+                                  <span>-{formatMoney(feePreview.platformFeeAmount, feeConfig.currency)}</span>
+                                </div>
+                                <div className="flex justify-between font-semibold text-primary pt-1 border-t border-border/60">
+                                  <span>Your Net Earnings / Ticket</span>
+                                  <span>{formatMoney(feePreview.recipientNetPayout, feeConfig.currency)}</span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <FormField

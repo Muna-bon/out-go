@@ -21,11 +21,9 @@ const DEFAULT_LOCATION = "Detecting location...";
 
 const LocationContext = createContext<LocationContextType | undefined>(undefined);
 
-// Helper to reverse geocode lat/lng to a friendly "City, State/Country"
-async function reverseGeocode(lat?: number, lng?: number): Promise<string> {
+// Reverse geocode coordinates OR fall back to client IP geolocation if coordinates omitted
+async function reverseGeocode(lat?: number, lng?: number): Promise<string | null> {
   try {
-    // Primary: BigDataCloud free client reverse geocoding (fast, no rate limits, no API key)
-    // If lat & lng are omitted, BigDataCloud automatically uses client IP to return their TRUE current location!
     const query = lat !== undefined && lng !== undefined ? `latitude=${lat}&longitude=${lng}&` : "";
     const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?${query}localityLanguage=en`;
     const res = await fetch(bdcUrl);
@@ -38,12 +36,11 @@ async function reverseGeocode(lat?: number, lng?: number): Promise<string> {
       }
     }
   } catch (e) {
-    console.warn("BigDataCloud reverse geocode failed, trying fallback:", e);
+    console.warn("BigDataCloud geocode warning:", e);
   }
 
   if (lat !== undefined && lng !== undefined) {
     try {
-      // Fallback: OpenStreetMap Nominatim
       const osmUrl = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json`;
       const res = await fetch(osmUrl, {
         headers: { "Accept-Language": "en" },
@@ -58,11 +55,11 @@ async function reverseGeocode(lat?: number, lng?: number): Promise<string> {
         }
       }
     } catch (e) {
-      console.warn("OSM reverse geocode failed:", e);
+      console.warn("OSM reverse geocode warning:", e);
     }
   }
 
-  return "Current Location";
+  return null;
 }
 
 export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -75,80 +72,86 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return localStorage.getItem(LAST_CITY_KEY);
   });
 
+  const applyDetectedCity = useCallback((detectedLoc: string, silent: boolean) => {
+    const prevCity = localStorage.getItem(LAST_CITY_KEY);
+
+    if (prevCity && prevCity.toLowerCase() !== detectedLoc.toLowerCase()) {
+      toast.info("Location updated", {
+        description: `Switched to ${detectedLoc}. Nearby activities and partners updated.`,
+        duration: 5000,
+      });
+    } else if (!silent) {
+      toast.success("Location detected", {
+        description: `Showing activities near ${detectedLoc}.`,
+      });
+    }
+
+    setLocationState(detectedLoc);
+    setLastCity(detectedLoc);
+    localStorage.setItem(STORAGE_KEY, detectedLoc);
+    localStorage.setItem(LAST_CITY_KEY, detectedLoc);
+  }, []);
+
   const setLocation = useCallback((newLoc: string) => {
     const trimmed = newLoc.trim();
     if (!trimmed) return;
     setLocationState(trimmed);
+    setLastCity(trimmed);
     localStorage.setItem(STORAGE_KEY, trimmed);
+    localStorage.setItem(LAST_CITY_KEY, trimmed);
     toast.success(`Location set to ${trimmed}`, {
-      description: "Activities and partners near you will be displayed.",
+      description: "Nearby activities and partners updated.",
     });
   }, []);
 
   const detectLocation = useCallback(
     async (silent: boolean = false): Promise<string | null> => {
-      if (!("geolocation" in navigator)) {
-        if (!silent) toast.error("Geolocation is not supported by your browser.");
-        return null;
-      }
-
       setIsLocating(true);
 
-      return new Promise<string | null>((resolve) => {
+      // Try browser GPS first, then cleanly fall back to IP reverse-geocoding BEFORE showing any error
+      const gpsCoords = await new Promise<Coordinates | null>((resolve) => {
+        if (!("geolocation" in navigator)) {
+          resolve(null);
+          return;
+        }
         navigator.geolocation.getCurrentPosition(
-          async (pos) => {
-            const { latitude, longitude } = pos.coords;
-            setCoordinates({ latitude, longitude });
-
-            try {
-              const detectedLoc = await reverseGeocode(latitude, longitude);
-              const prevCity = localStorage.getItem(LAST_CITY_KEY);
-
-              // Check if city changed
-              if (prevCity && prevCity.toLowerCase() !== detectedLoc.toLowerCase()) {
-                toast.info("📍 New City Detected!", {
-                  description: `You've moved to ${detectedLoc}. Your activity feed and suggestions have been updated.`,
-                  duration: 6000,
-                });
-              } else if (!silent) {
-                toast.success("Location Detected!", {
-                  description: `Showing activities in ${detectedLoc}`,
-                });
-              }
-
-              setLocationState(detectedLoc);
-              setLastCity(detectedLoc);
-              localStorage.setItem(STORAGE_KEY, detectedLoc);
-              localStorage.setItem(LAST_CITY_KEY, detectedLoc);
-              setIsLocating(false);
-              resolve(detectedLoc);
-            } catch (err) {
-              if (!silent) toast.error("Could not determine your city name.");
-              setIsLocating(false);
-              resolve(null);
-            }
-          },
-          (err) => {
-            if (!silent) {
-              if (err.code === 1) {
-                toast.error("Location permission denied", {
-                  description: "Please allow location access in your browser or type your city manually.",
-                });
-              } else {
-                toast.error("Could not fetch location. Please enter manually.");
-              }
-            }
-            setIsLocating(false);
-            resolve(null);
-          },
-          { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+          (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+          () => resolve(null),
+          { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
         );
       });
+
+      if (gpsCoords) {
+        setCoordinates(gpsCoords);
+      }
+
+      // Try reverse geocoding with GPS coords if available, otherwise IP fallback
+      let resolvedCity = gpsCoords
+        ? await reverseGeocode(gpsCoords.latitude, gpsCoords.longitude)
+        : null;
+
+      if (!resolvedCity) {
+        resolvedCity = await reverseGeocode();
+      }
+
+      if (resolvedCity) {
+        applyDetectedCity(resolvedCity, silent);
+        setIsLocating(false);
+        return resolvedCity;
+      }
+
+      if (!silent) {
+        toast.error("Unable to auto-detect location", {
+          description: "Please enter your city manually in the location field.",
+        });
+      }
+      setIsLocating(false);
+      return null;
     },
-    []
+    [applyDetectedCity]
   );
 
-  // Auto-detect user's true location on startup and check for city changes
+  // Silent startup check (IP-first so it never causes browser permission prompts or false errors)
   useEffect(() => {
     let isMounted = true;
 
@@ -157,45 +160,23 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const savedLocation = localStorage.getItem(STORAGE_KEY);
         const prevCity = localStorage.getItem(LAST_CITY_KEY);
 
-        // Fetch real city from IP automatically (no permission needed)
         const trueCity = await reverseGeocode();
-        if (isMounted && trueCity && trueCity !== "Current Location") {
-          // Check if user moved outside their previous city
-          if (prevCity && prevCity.toLowerCase() !== trueCity.toLowerCase()) {
-            toast.info("📍 New City Detected!", {
-              description: `You've moved to ${trueCity}. Your activity feed and suggestions have been updated.`,
-              duration: 6000,
-            });
-            setLocationState(trueCity);
-            setLastCity(trueCity);
-            localStorage.setItem(STORAGE_KEY, trueCity);
-            localStorage.setItem(LAST_CITY_KEY, trueCity);
-          } else if (!savedLocation || savedLocation === "Detecting location..." || savedLocation === "New York, NY") {
-            setLocationState(trueCity);
-            setLastCity(trueCity);
-            localStorage.setItem(STORAGE_KEY, trueCity);
-            localStorage.setItem(LAST_CITY_KEY, trueCity);
-          }
+        if (!isMounted || !trueCity) return;
+
+        if (prevCity && prevCity.toLowerCase() !== trueCity.toLowerCase()) {
+          applyDetectedCity(trueCity, true);
+        } else if (
+          !savedLocation ||
+          savedLocation === DEFAULT_LOCATION ||
+          savedLocation === "New York, NY"
+        ) {
+          setLocationState(trueCity);
+          setLastCity(trueCity);
+          localStorage.setItem(STORAGE_KEY, trueCity);
+          localStorage.setItem(LAST_CITY_KEY, trueCity);
         }
       } catch (err) {
-        console.warn("Startup location check failed:", err);
-      }
-
-      // Check if GPS permission is granted for high-precision coordinates
-      if ("permissions" in navigator) {
-        try {
-          const permissionStatus = await navigator.permissions.query({ name: "geolocation" as PermissionName });
-          if (permissionStatus.state === "granted") {
-            detectLocation(true);
-          }
-          permissionStatus.onchange = () => {
-            if (permissionStatus.state === "granted") {
-              detectLocation(false);
-            }
-          };
-        } catch (e) {
-          // Permissions API unsupported/blocked
-        }
+        console.warn("Startup location check warning:", err);
       }
     };
 
@@ -204,7 +185,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       isMounted = false;
     };
-  }, [detectLocation]);
+  }, [applyDetectedCity]);
 
   return (
     <LocationContext.Provider

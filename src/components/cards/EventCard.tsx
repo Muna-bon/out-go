@@ -1,9 +1,10 @@
-import { motion } from "framer-motion";
-import { MapPin, Calendar, Users, DollarSign, ArrowRight } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Calendar, Clock, MapPin, Users, ArrowUpRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { formatMoney, getPlatformFeeConfig } from "@/lib/payments";
 
-interface EventCardProps {
+export interface EventCardProps {
   id: string;
   title: string;
   description: string;
@@ -12,14 +13,16 @@ interface EventCardProps {
   location: string;
   date: string;
   time: string;
-  capacity: number;
-  registered: number;
+  capacity?: number;
+  registered?: number;
   price?: number;
+  currency?: "NGN" | "USD";
   organizer: string;
   featured?: boolean;
 }
 
 const EventCard = ({
+  id,
   title,
   description,
   category,
@@ -28,92 +31,97 @@ const EventCard = ({
   date,
   time,
   capacity,
-  registered,
-  price,
+  registered = 0,
+  price = 0,
+  currency,
   organizer,
   featured = false,
 }: EventCardProps) => {
-  const spotsLeft = capacity - registered;
-  const isFilling = spotsLeft < capacity * 0.2;
+  const spotsLeft = typeof capacity === "number" ? Math.max(0, capacity - registered) : null;
+  const displayCurrency = currency || getPlatformFeeConfig().currency;
+  const numericPrice = Number(price) || 0;
 
   return (
-    <motion.div
-      whileHover={{ y: -6 }}
-      transition={{ duration: 0.2 }}
-      className={`card-elevated overflow-hidden group ${featured ? "ring-2 ring-primary" : ""}`}
-    >
-      {/* Image */}
-      <div className="relative h-52 overflow-hidden">
+    <article className="group flex flex-col bg-white rounded-2xl border border-slate-200/90 overflow-hidden hover:border-slate-300 hover:shadow-md transition-all duration-200 min-w-0">
+      <Link to={`/activity/${id}`} className="relative aspect-[16/10] bg-slate-100 overflow-hidden block">
         <img
           src={image}
           alt={title}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+          loading="lazy"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-foreground/70 via-foreground/20 to-transparent" />
-        
-        {featured && (
-          <div className="absolute top-3 left-3 gradient-bg-primary text-primary-foreground px-3 py-1 rounded-lg text-xs font-semibold">
-            Featured
-          </div>
-        )}
-        
-        <div className="absolute bottom-3 left-3 right-3">
-          <Badge variant="secondary" className="bg-background/90 backdrop-blur-sm">
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent" />
+        <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+          <Badge className="bg-white/95 text-slate-900 border-0 shadow-sm text-[11px] font-medium">
             {category}
           </Badge>
+          {featured && (
+            <Badge className="bg-blue-600 text-white border-0 shadow-sm text-[11px]">
+              Featured
+            </Badge>
+          )}
         </div>
-      </div>
+        <div className="absolute bottom-3 right-3">
+          <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-950/85 backdrop-blur-sm text-white text-xs font-semibold tabular-nums">
+            {numericPrice > 0 ? formatMoney(numericPrice, displayCurrency) : "Free"}
+          </span>
+        </div>
+      </Link>
 
-      {/* Content */}
-      <div className="p-5">
-        <h3 className="font-semibold text-xl mb-2 line-clamp-1 group-hover:text-primary transition-colors">
-          {title}
-        </h3>
-        <p className="text-sm text-muted-foreground mb-4 line-clamp-2">
-          {description}
-        </p>
+      <div className="flex flex-col flex-1 p-5 gap-3.5 min-w-0">
+        <div className="min-w-0 space-y-1.5">
+          <Link
+            to={`/activity/${id}`}
+            className="block font-semibold text-base text-slate-950 hover:text-blue-600 transition-colors line-clamp-2"
+          >
+            {title}
+          </Link>
+          {description && (
+            <p className="text-sm text-slate-600 line-clamp-2 leading-relaxed">
+              {description}
+            </p>
+          )}
+        </div>
 
-        <div className="space-y-2 mb-4">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <MapPin className="h-4 w-4 text-primary" />
+        <div className="space-y-1.5 text-xs text-slate-500">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span className="truncate">{location}</span>
           </div>
-          <div className="flex items-center gap-4 text-sm">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Calendar className="h-4 w-4 text-primary" />
-              <span>{date} at {time}</span>
-            </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="inline-flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>{date}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>{time}</span>
+            </span>
           </div>
-          <div className="flex items-center justify-between text-sm">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Users className="h-4 w-4 text-primary" />
-              <span>{registered}/{capacity} registered</span>
-            </div>
-            {isFilling && (
-              <Badge variant="destructive" className="text-xs">
-                {spotsLeft} spots left!
-              </Badge>
-            )}
+          <div className="flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <span>
+              {registered} joined
+              {spotsLeft !== null ? ` · ${spotsLeft} spots left` : ""}
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-4 border-t border-border">
-          <div className="flex items-center gap-3">
-            {price !== undefined && (
-              <div className="flex items-center gap-1">
-                <DollarSign className="h-4 w-4 text-secondary" />
-                <span className="font-semibold">{price === 0 ? "Free" : `$${price}`}</span>
-              </div>
-            )}
-            <span className="text-xs text-muted-foreground">by {organizer}</span>
-          </div>
-          <Button size="sm" className="gap-1 group/btn">
-            Register
-            <ArrowRight className="h-3 w-3 transition-transform group-hover/btn:translate-x-0.5" />
+        <div className="mt-auto pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+          <span className="text-xs text-slate-500 truncate">Hosted by {organizer}</span>
+          <Button
+            asChild
+            size="sm"
+            className="h-8 bg-slate-900 hover:bg-blue-600 text-white rounded-lg text-xs font-medium shrink-0 transition-colors"
+          >
+            <Link to={`/activity/${id}`}>
+              {numericPrice > 0 ? "Book Spot" : "Join Event"}
+              <ArrowUpRight className="w-3.5 h-3.5 ml-1" />
+            </Link>
           </Button>
         </div>
       </div>
-    </motion.div>
+    </article>
   );
 };
 

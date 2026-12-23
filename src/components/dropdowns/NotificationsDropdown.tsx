@@ -140,11 +140,29 @@ export const NotificationsDropdown: React.FC<NotificationsDropdownProps> = ({ us
                 timeStr = formatDistanceToNow(new Date(row.created_at), { addSuffix: true });
               } catch {}
             }
+            let displayMsg = row.message || "";
+            if (displayMsg.startsWith("[OUTGO_INTERACTION_V1]")) {
+              try {
+                const payload = JSON.parse(displayMsg.slice("[OUTGO_INTERACTION_V1]".length));
+                displayMsg = `${payload.actorName} interacted with "${payload.targetTitle}": ${payload.details}`;
+              } catch {}
+            } else if (displayMsg.startsWith("[OUTGO_TX_V1]")) {
+              try {
+                const payload = JSON.parse(displayMsg.slice("[OUTGO_TX_V1]".length));
+                displayMsg = `${payload.buyerName} paid for ${payload.itemTitle} (Fee ${payload.feePercent}%)`;
+              } catch {}
+            } else if (displayMsg.startsWith("[OUTGO_SAFETY_V1]")) {
+              try {
+                const payload = JSON.parse(displayMsg.slice("[OUTGO_SAFETY_V1]".length));
+                displayMsg = `${payload.category} — ${payload.targetName}: ${payload.details}`;
+              } catch {}
+            }
+
             return {
               id: row.id,
               type: (row.type as NotificationItem["type"]) || "system",
               title: row.title || "Notification",
-              message: row.message || "",
+              message: displayMsg,
               time: timeStr,
               read: Boolean(row.read),
               link: row.link || "/my-pairings",

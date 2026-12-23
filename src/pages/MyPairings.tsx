@@ -12,6 +12,7 @@ import {
   Star,
   Clock,
   RefreshCw,
+  Flag,
 } from "lucide-react";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
@@ -36,7 +37,10 @@ import {
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useUserLocation } from "@/context/LocationContext";
+import { useUnreadMessages } from "@/hooks/useUnreadMessages";
+import { moderateContent, logSafetyFlag } from "@/utils/moderation";
 import PartnerChatDialog from "@/components/dialogs/PartnerChatDialog";
+import ReportModal from "@/components/modals/ReportModal";
 import { formatDistanceToNow } from "date-fns";
 
 interface PairingRequest {
@@ -89,6 +93,7 @@ const MyPairings = () => {
     location?: string;
   } | null>(null);
   const [showChatDialog, setShowChatDialog] = useState(false);
+  const [reportTarget, setReportTarget] = useState<{ id: string; name: string; context: string } | null>(null);
 
   const [showScheduleDialog, setShowScheduleDialog] = useState(false);
   const [selectedPairing, setSelectedPairing] = useState<ActivePairing | null>(null);
@@ -99,6 +104,7 @@ const MyPairings = () => {
   const [isSavingSession, setIsSavingSession] = useState(false);
 
   const { location: userCity, isLocating, detectLocation } = useUserLocation();
+  const { unreadBySender, unreadTotal } = useUnreadMessages();
 
   const loadPairings = useCallback(async () => {
     setIsLoading(true);
@@ -303,6 +309,17 @@ const MyPairings = () => {
       return;
     }
 
+    const safety = moderateContent(sessionLocation);
+    if (!safety.allowed) {
+      await logSafetyFlag({
+        context: "Session Schedule Location",
+        content: sessionLocation,
+        category: safety.category || "Blocked Content",
+      });
+      toast.error("Location text blocked for safety", { description: safety.reason });
+      return;
+    }
+
     setIsSavingSession(true);
     try {
       const {
@@ -465,10 +482,13 @@ const MyPairings = () => {
             }}
             className="w-full"
           >
-            <TabsList className="mb-8">
+            <TabsList className="mb-8 flex-wrap h-auto">
               <TabsTrigger value="active" className="gap-2">
                 <Users className="h-4 w-4" />
                 Active ({pairings.length})
+                {unreadTotal > 0 && (
+                  <span className="ml-1 w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                )}
               </TabsTrigger>
               <TabsTrigger value="incoming" className="gap-2">
                 <UserPlus className="h-4 w-4" />
@@ -542,23 +562,43 @@ const MyPairings = () => {
                             <span>{pairing.sessionsCompleted} sessions</span>
                           </div>
                         </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="gap-1.5"
-                          onClick={() =>
-                            handleOpenChat({
-                              id: pairing.partnerId,
-                              name: pairing.name,
-                              avatarUrl: pairing.avatarUrl,
-                              activityType: pairing.activityType,
-                              location: pairing.location,
-                            })
-                          }
-                        >
-                          <MessageCircle className="h-4 w-4 text-primary" />
-                          Chat
-                        </Button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="gap-1.5 relative"
+                            onClick={() =>
+                              handleOpenChat({
+                                id: pairing.partnerId,
+                                name: pairing.name,
+                                avatarUrl: pairing.avatarUrl,
+                                activityType: pairing.activityType,
+                                location: pairing.location,
+                              })
+                            }
+                          >
+                            <MessageCircle className="h-4 w-4 text-primary" />
+                            <span>Chat</span>
+                            {(unreadBySender[pairing.partnerId] || 0) > 0 && (
+                              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-9 w-9 text-muted-foreground hover:text-destructive"
+                            title={`Report ${pairing.name}`}
+                            onClick={() =>
+                              setReportTarget({
+                                id: pairing.partnerId,
+                                name: pairing.name,
+                                context: "Active Pairing",
+                              })
+                            }
+                          >
+                            <Flag className="h-4 w-4" />
+                          </Button>
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap gap-2 mb-4">
@@ -675,7 +715,7 @@ const MyPairings = () => {
                           <Button
                             variant="outline"
                             size="sm"
-                            className="flex-1 sm:flex-none"
+                            className="flex-1 sm:flex-none relative gap-1"
                             onClick={() =>
                               handleOpenChat({
                                 id: request.partnerId,
@@ -686,8 +726,11 @@ const MyPairings = () => {
                               })
                             }
                           >
-                            <MessageCircle className="h-4 w-4 mr-1" />
-                            Message
+                            <MessageCircle className="h-4 w-4" />
+                            <span>Message</span>
+                            {(unreadBySender[request.partnerId] || 0) > 0 && (
+                              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
+                            )}
                           </Button>
                           <Button
                             variant="ghost"
@@ -697,6 +740,21 @@ const MyPairings = () => {
                           >
                             <X className="h-4 w-4 mr-1" />
                             Decline
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="flex-1 sm:flex-none text-muted-foreground hover:text-destructive"
+                            onClick={() =>
+                              setReportTarget({
+                                id: request.partnerId,
+                                name: request.name,
+                                context: "Incoming Pairing Request",
+                              })
+                            }
+                          >
+                            <Flag className="h-3.5 w-3.5 mr-1" />
+                            Report
                           </Button>
                         </div>
                       </div>
@@ -903,6 +961,19 @@ const MyPairings = () => {
         onOpenChange={setShowChatDialog}
         partner={chatPartner}
       />
+
+      {/* Report Modal */}
+      {reportTarget && (
+        <ReportModal
+          open={Boolean(reportTarget)}
+          onOpenChange={(val) => !val && setReportTarget(null)}
+          targetType="user"
+          targetId={reportTarget.id}
+          targetName={reportTarget.name}
+          targetUserId={reportTarget.id}
+          context={reportTarget.context}
+        />
+      )}
     </Layout>
   );
 };

@@ -1,264 +1,306 @@
-import { useState } from "react";
-import { motion } from "framer-motion";
-import { Filter, Calendar as CalendarIcon, Grid, List, SlidersHorizontal, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Layout from "@/components/layout/Layout";
+import EventCard, { type EventCardProps } from "@/components/cards/EventCard";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import EventCard from "@/components/cards/EventCard";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { supabase } from "@/integrations/supabase/client";
+import { Calendar, Loader2, Plus, Search } from "lucide-react";
 import yogaImage from "@/assets/activity-yoga.jpg";
 import runningImage from "@/assets/activity-running.jpg";
 import campingImage from "@/assets/activity-camping.jpg";
 import gymImage from "@/assets/activity-gym.jpg";
 
-const events = [
+const categoryDefaultImg = (cat?: string): string => {
+  const c = (cat || "").toLowerCase();
+  if (c.includes("yoga") || c.includes("wellness")) return yogaImage;
+  if (c.includes("camp") || c.includes("hik")) return campingImage;
+  if (c.includes("gym") || c.includes("fit")) return gymImage;
+  return runningImage;
+};
+
+const CURATED_EVENTS: EventCardProps[] = [
   {
     id: "1",
-    title: "City Marathon Training Program",
-    description: "Join our 12-week marathon training program designed for all skill levels. Expert coaches and group support included.",
-    category: "Fitness & Workouts",
-    image: runningImage,
-    location: "Downtown Sports Complex",
-    date: "Feb 1, 2026",
-    time: "6:00 AM",
-    capacity: 100,
-    registered: 78,
-    price: 49,
-    organizer: "City Runners Club",
+    title: "Sunrise Park Flow & Mindfulness",
+    description: "Start your weekend with an invigorating sunrise yoga & mobility session. All-levels outdoor flow.",
+    category: "Wellness",
+    image: yogaImage,
+    location: "Central Park Trails",
+    date: "Every Saturday",
+    time: "6:30 AM",
+    capacity: 25,
+    registered: 18,
+    price: 0,
+    organizer: "Wellness Collective",
     featured: true,
   },
   {
     id: "2",
-    title: "Weekend Wellness Retreat",
-    description: "A full weekend of yoga, meditation, and healthy living workshops in a beautiful mountain setting.",
-    category: "Wellness Programs",
-    image: yogaImage,
-    location: "Mountain View Resort",
-    date: "Feb 15-16, 2026",
-    time: "10:00 AM",
-    capacity: 50,
-    registered: 42,
-    price: 199,
-    organizer: "Zen Living Co.",
-    featured: true,
+    title: "Morning Pace Group Run Club",
+    description: "Join our supportive running & brisk walking club with pace groups for beginners through tempo runners.",
+    category: "Walking & Jogging",
+    image: runningImage,
+    location: "City Waterfront Route",
+    date: "Tue & Thu",
+    time: "7:00 AM",
+    capacity: 20,
+    registered: 14,
+    price: 0,
+    organizer: "OutGo Run Club",
   },
   {
     id: "3",
-    title: "Beginner's Camping Workshop",
-    description: "Learn essential camping skills including tent setup, fire building, and outdoor cooking.",
-    category: "Hiking & Camping",
+    title: "Weekend Trail & Outdoor Retreat",
+    description: "Guided day hike and outdoor wilderness camp skills experience with group refreshments and trail routes.",
+    category: "Camping",
     image: campingImage,
-    location: "State Park Campgrounds",
-    date: "Feb 8, 2026",
-    time: "9:00 AM",
-    capacity: 30,
-    registered: 18,
-    price: 0,
-    organizer: "Outdoor Adventures",
+    location: "Highland Valley Reserve",
+    date: "Weekends",
+    time: "8:00 AM",
+    capacity: 14,
+    registered: 10,
+    price: 5000,
+    organizer: "Trailhead Crew",
+    featured: true,
   },
   {
     id: "4",
-    title: "CrossFit Open Competition",
-    description: "Test your fitness at our annual CrossFit competition. Prizes for top performers!",
-    category: "Gym Programs",
+    title: "Full-Body Group HIIT Session",
+    description: "High-energy coach-led interval training focused on functional strength, cardio, and group accountability.",
+    category: "Fitness",
     image: gymImage,
-    location: "PowerBox Fitness Center",
-    date: "Feb 22, 2026",
-    time: "8:00 AM",
-    capacity: 80,
-    registered: 65,
-    price: 35,
-    organizer: "PowerBox Gym",
-  },
-  {
-    id: "5",
-    title: "Sunrise Hike & Photography",
-    description: "Capture stunning sunrise photos while enjoying a moderate hike with fellow photographers.",
-    category: "Hiking & Camping",
-    image: campingImage,
-    location: "Eagle Peak Trail",
-    date: "Feb 5, 2026",
-    time: "5:30 AM",
+    location: "Partner Studios Downtown",
+    date: "Weekdays",
+    time: "5:30 PM",
     capacity: 20,
-    registered: 12,
-    price: 15,
-    organizer: "Photo Hikers Club",
-  },
-  {
-    id: "6",
-    title: "Pilates Fundamentals Workshop",
-    description: "Master the basics of Pilates with our certified instructors. Equipment provided.",
-    category: "Wellness Programs",
-    image: yogaImage,
-    location: "Balance Studio",
-    date: "Feb 12, 2026",
-    time: "10:00 AM",
-    capacity: 25,
-    registered: 20,
-    price: 25,
-    organizer: "Balance Studio",
+    registered: 15,
+    price: 3500,
+    organizer: "Strength Lab",
   },
 ];
 
-const Events = () => {
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+export default function Events() {
+  const [liveEvents, setLiveEvents] = useState<EventCardProps[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [priceFilter, setPriceFilter] = useState("all");
 
-  const featuredEvents = events.filter((e) => e.featured);
-  const upcomingEvents = events.filter((e) => !e.featured);
+  useEffect(() => {
+    let mounted = true;
+    const loadEvents = async () => {
+      setLoading(true);
+      const collected = new Map<string, EventCardProps>();
+
+      // 1. Live Postgres events (highest priority)
+      const { data: dbEvents } = await supabase
+        .from("events")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (Array.isArray(dbEvents)) {
+        dbEvents.forEach((ev: any) => {
+          collected.set(ev.id, {
+            id: ev.id,
+            title: ev.title,
+            description: ev.description || "Community-led activity on OutGo.",
+            category: ev.category || "Fitness",
+            image: ev.image_url || categoryDefaultImg(ev.category),
+            location: ev.location || "Local Venue",
+            date: ev.date || "Upcoming",
+            time: ev.time || "TBD",
+            capacity: Number(ev.capacity) || 25,
+            registered: Number(ev.registered) || 1,
+            price: Number(ev.price) || 0,
+            organizer: ev.organizer || "OutGo Host",
+            featured: Boolean(ev.featured),
+          });
+        });
+      }
+
+      // 2. User-created local drafts/activities
+      try {
+        const localRaw = localStorage.getItem("outgo_user_created_activities");
+        const localList = localRaw ? JSON.parse(localRaw) : [];
+        if (Array.isArray(localList)) {
+          localList.forEach((a: any) => {
+            if (a?.id && !collected.has(a.id)) {
+              collected.set(a.id, {
+                id: a.id,
+                title: a.title,
+                description: a.description || "Member-hosted OutGo activity.",
+                category: a.category || "Fitness",
+                image: a.image || categoryDefaultImg(a.category),
+                location: a.location || "Local Venue",
+                date: a.date || "Upcoming",
+                time: a.time || "TBD",
+                capacity: Number(a.maxParticipants) || 20,
+                registered: Number(a.participants) || 1,
+                price: Number(a.price) || 0,
+                organizer: a.organizer?.name || "OutGo Host",
+              });
+            }
+          });
+        }
+      } catch {
+        // Ignore storage read error
+      }
+
+      // 3. Curated showcase events (matching ActivityDetail routes)
+      CURATED_EVENTS.forEach((ev) => {
+        if (!collected.has(ev.id)) {
+          collected.set(ev.id, ev);
+        }
+      });
+
+      if (mounted) {
+        setLiveEvents(Array.from(collected.values()));
+        setLoading(false);
+      }
+    };
+
+    loadEvents();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    liveEvents.forEach((e) => {
+      if (e.category) set.add(e.category);
+    });
+    return Array.from(set).sort();
+  }, [liveEvents]);
+
+  const filteredEvents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return liveEvents.filter((ev) => {
+      const matchesQuery =
+        !q ||
+        ev.title.toLowerCase().includes(q) ||
+        ev.description.toLowerCase().includes(q) ||
+        ev.location.toLowerCase().includes(q) ||
+        ev.organizer.toLowerCase().includes(q);
+      const matchesCat =
+        categoryFilter === "all" ||
+        ev.category.toLowerCase().includes(categoryFilter.toLowerCase());
+      const matchesPrice =
+        priceFilter === "all" ||
+        (priceFilter === "free" && (ev.price || 0) <= 0) ||
+        (priceFilter === "paid" && (ev.price || 0) > 0);
+      return matchesQuery && matchesCat && matchesPrice;
+    });
+  }, [liveEvents, searchQuery, categoryFilter, priceFilter]);
 
   return (
     <Layout>
-      {/* Header */}
-      <section className="py-12 bg-muted/30">
-        <div className="container-app">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col md:flex-row md:items-center justify-between gap-6"
-          >
-            <div>
-              <h1 className="text-3xl md:text-4xl font-bold mb-2">
-                Events & Programs
+      <div className="bg-slate-50/70 min-h-screen py-8 sm:py-10 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto w-full space-y-8">
+          {/* Header */}
+          <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="space-y-2 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-blue-600">
+                <Calendar className="w-4 h-4" />
+                Live Community Events
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950">
+                Upcoming sessions, runs & group workouts
               </h1>
-              <p className="text-muted-foreground text-lg">
-                Discover organized events and structured programs by gyms and organizations
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                Reserve spots at community-led workouts, outdoor hikes, and paid specialty sessions with transparent pricing.
               </p>
             </div>
-            <Link to="/create">
-              <Button size="lg" className="gap-2">
-                <Plus className="h-5 w-5" />
-                Create Event
-              </Button>
-            </Link>
-          </motion.div>
-        </div>
-      </section>
 
-      {/* Featured Events */}
-      <section className="py-10">
-        <div className="container-app">
-          <h2 className="text-2xl font-bold mb-6">Featured Events</h2>
-          <div className="grid md:grid-cols-2 gap-6">
-            {featuredEvents.map((event, index) => (
-              <motion.div
-                key={event.id}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.1 }}
-              >
-                <EventCard {...event} />
-              </motion.div>
-            ))}
-          </div>
-        </div>
-      </section>
+            <Button asChild className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl shrink-0">
+              <Link to="/create">
+                <Plus className="w-4 h-4 mr-1.5" />
+                Host an Event
+              </Link>
+            </Button>
+          </section>
 
-      {/* All Events */}
-      <section className="py-10 bg-muted/30">
-        <div className="container-app">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-2xl font-bold">Upcoming Events</h2>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center border border-border rounded-lg bg-background">
-                <Button
-                  variant={viewMode === "grid" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8 rounded-r-none"
-                  onClick={() => setViewMode("grid")}
-                >
-                  <Grid className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant={viewMode === "list" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8 rounded-l-none"
-                  onClick={() => setViewMode("list")}
-                >
-                  <List className="h-4 w-4" />
-                </Button>
+          {/* Filter Bar */}
+          <section className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-6 relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search events by title, host, or location..."
+                className="pl-10 bg-white border-slate-200 rounded-xl h-11"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger className="bg-white border-slate-200 rounded-xl h-11">
+                  <SelectValue placeholder="All Categories" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Categories</SelectItem>
+                  {categories.map((cat) => (
+                    <SelectItem key={cat} value={cat}>
+                      {cat}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="sm:col-span-3">
+              <Select value={priceFilter} onValueChange={setPriceFilter}>
+                <SelectTrigger className="bg-white border-slate-200 rounded-xl h-11">
+                  <SelectValue placeholder="All Pricing" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Free & Paid</SelectItem>
+                  <SelectItem value="free">Free Only</SelectItem>
+                  <SelectItem value="paid">Paid Tickets</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </section>
+
+          {/* Grid */}
+          {loading ? (
+            <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500">
+              <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+              <p className="text-sm font-medium">Loading live events...</p>
+            </div>
+          ) : filteredEvents.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-4">
+              <Calendar className="w-8 h-8 text-slate-300 mx-auto" />
+              <div className="space-y-1">
+                <h2 className="text-lg font-semibold text-slate-950">No events match your filters</h2>
+                <p className="text-sm text-slate-500">
+                  Reset your filters or host the next local activity yourself.
+                </p>
               </div>
-              <Button variant="outline" size="sm" className="gap-2">
-                <SlidersHorizontal className="h-4 w-4" />
-                Filters
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setSearchQuery("");
+                  setCategoryFilter("all");
+                  setPriceFilter("all");
+                }}
+                className="rounded-xl"
+              >
+                Reset Filters
               </Button>
             </div>
-          </div>
-
-          <Tabs defaultValue="all" className="mb-8">
-            <TabsList>
-              <TabsTrigger value="all">All Events</TabsTrigger>
-              <TabsTrigger value="free">Free Events</TabsTrigger>
-              <TabsTrigger value="this-week">This Week</TabsTrigger>
-              <TabsTrigger value="this-month">This Month</TabsTrigger>
-            </TabsList>
-
-            <TabsContent value="all" className="mt-6">
-              <div className={`grid gap-6 ${
-                viewMode === "grid"
-                  ? "md:grid-cols-2 lg:grid-cols-3"
-                  : "grid-cols-1"
-              }`}>
-                {upcomingEvents.map((event, index) => (
-                  <motion.div
-                    key={event.id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.05 }}
-                  >
-                    <EventCard {...event} />
-                  </motion.div>
-                ))}
-              </div>
-            </TabsContent>
-
-            <TabsContent value="free" className="mt-6">
-              <div className={`grid gap-6 ${
-                viewMode === "grid"
-                  ? "md:grid-cols-2 lg:grid-cols-3"
-                  : "grid-cols-1"
-              }`}>
-                {upcomingEvents.filter((e) => e.price === 0).map((event, index) => (
-                  <motion.div
-                    key={event.id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.05 }}
-                  >
-                    <EventCard {...event} />
-                  </motion.div>
-                ))}
-              </div>
-            </TabsContent>
-
-            <TabsContent value="this-week" className="mt-6">
-              <div className="text-center py-12 text-muted-foreground">
-                No events scheduled for this week.
-              </div>
-            </TabsContent>
-
-            <TabsContent value="this-month" className="mt-6">
-              <div className={`grid gap-6 ${
-                viewMode === "grid"
-                  ? "md:grid-cols-2 lg:grid-cols-3"
-                  : "grid-cols-1"
-              }`}>
-                {upcomingEvents.map((event, index) => (
-                  <motion.div
-                    key={event.id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.05 }}
-                  >
-                    <EventCard {...event} />
-                  </motion.div>
-                ))}
-              </div>
-            </TabsContent>
-          </Tabs>
+          ) : (
+            <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {filteredEvents.map((ev) => (
+                <EventCard key={ev.id} {...ev} />
+              ))}
+            </section>
+          )}
         </div>
-      </section>
+      </div>
     </Layout>
   );
-};
-
-export default Events;
+}

@@ -1,12 +1,14 @@
+import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { 
   CheckCircle, Calendar, Clock, MapPin, Users, 
-  Share2, CalendarPlus, MessageCircle, ArrowRight, Home 
+  Share2, CalendarPlus, MessageCircle, ArrowRight, Home, Loader2 
 } from "lucide-react";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import yogaImage from "@/assets/activity-yoga.jpg";
 import runningImage from "@/assets/activity-running.jpg";
@@ -77,7 +79,76 @@ const activitiesData: Record<string, {
 
 const ActivityConfirmed = () => {
   const { id } = useParams<{ id: string }>();
-  const activity = id ? activitiesData[id] : null;
+  const [activity, setActivity] = useState<{
+    id: string;
+    title: string;
+    category: string;
+    image: string;
+    location: string;
+    address: string;
+    date: string;
+    time: string;
+    duration: string;
+    organizer: string;
+  } | null>(id && activitiesData[id] ? activitiesData[id] : null);
+  const [loading, setLoading] = useState(!(id && activitiesData[id]));
+
+  useEffect(() => {
+    if (!id || activitiesData[id]) {
+      setLoading(false);
+      return;
+    }
+
+    const loadConfirmedActivity = async () => {
+      try {
+        const stored = JSON.parse(localStorage.getItem("outgo_user_created_activities") || "[]");
+        const localMatch = Array.isArray(stored) ? stored.find((a: any) => a.id === id) : null;
+        if (localMatch) {
+          setActivity({
+            id: localMatch.id,
+            title: localMatch.title,
+            category: localMatch.category || "Fitness",
+            image: localMatch.image || runningImage,
+            location: localMatch.location || "Local Venue",
+            address: localMatch.location || "Local Venue",
+            date: localMatch.date || "Upcoming",
+            time: localMatch.time || "TBD",
+            duration: `${localMatch.duration || 60} mins`,
+            organizer: localMatch.organizer?.name || "OutGo Host",
+          });
+          setLoading(false);
+          return;
+        }
+      } catch {
+        // Ignore storage read error
+      }
+
+      if (/^[0-9a-f]{8}-/i.test(id)) {
+        const { data: ev } = await supabase
+          .from("events")
+          .select("*")
+          .eq("id", id)
+          .maybeSingle();
+        if (ev) {
+          setActivity({
+            id: ev.id,
+            title: ev.title,
+            category: ev.category || "Fitness",
+            image: ev.image_url || runningImage,
+            location: ev.location || "Local Venue",
+            address: ev.location || "Local Venue",
+            date: ev.date || "Upcoming",
+            time: ev.time || "TBD",
+            duration: "1 hour",
+            organizer: ev.organizer || "OutGo Host",
+          });
+        }
+      }
+      setLoading(false);
+    };
+
+    loadConfirmedActivity();
+  }, [id]);
 
   const handleShare = () => {
     navigator.clipboard.writeText(window.location.origin + `/activity/${id}`);
@@ -87,6 +158,16 @@ const ActivityConfirmed = () => {
   const handleAddToCalendar = () => {
     toast.success("Calendar event created!");
   };
+
+  if (loading) {
+    return (
+      <Layout>
+        <div className="container-app py-24 flex justify-center">
+          <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
+        </div>
+      </Layout>
+    );
+  }
 
   if (!activity) {
     return (
@@ -156,7 +237,7 @@ const ActivityConfirmed = () => {
               </div>
               
               <div className="p-6 space-y-4">
-                <div className="grid grid-cols-2 gap-4 text-left">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
                       <Calendar className="h-5 w-5 text-primary" />
