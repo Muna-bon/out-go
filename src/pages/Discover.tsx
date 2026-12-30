@@ -119,7 +119,7 @@ const Discover = () => {
       const { data: dbEvents } = await supabase
         .from("events")
         .select("*")
-        .order("created_at", { ascending: false });
+        .order("date", { ascending: false });
 
       if (Array.isArray(dbEvents)) {
         dbEvents.forEach((ev: any) => {

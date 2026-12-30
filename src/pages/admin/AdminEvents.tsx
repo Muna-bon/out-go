@@ -26,7 +26,7 @@ export default function AdminEvents() {
         const direct = await supabase
           .from("events")
           .select("*")
-          .order("created_at", { ascending: false });
+          .order("date", { ascending: false });
         setEvents(direct.data || []);
       }
     } finally {

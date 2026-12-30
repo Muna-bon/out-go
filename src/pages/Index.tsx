@@ -112,7 +112,7 @@ export default function Index() {
       const { data } = await supabase
         .from("events")
         .select("*")
-        .order("created_at", { ascending: false })
+        .order("date", { ascending: false })
         .limit(4);
 
       if (!mounted || !Array.isArray(data) || data.length === 0) return;
