@@ -6,6 +6,7 @@ import { Footprints, Dumbbell, Mountain, Tent, Heart, Building2, Camera } from "
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import SearchBar from "@/components/ui/search-bar";
+import { DatePickerField } from "@/components/ui/date-picker-field";
 import ActivityCard, { type ActivityCardProps } from "@/components/cards/ActivityCard";
 import { useUserLocation } from "@/context/LocationContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -94,6 +95,7 @@ const Discover = () => {
   const urlQuery = searchParams.get("q") || "";
   const urlLocation = searchParams.get("location") || "";
   const urlCategory = searchParams.get("category") || "";
+  const urlDate = searchParams.get("date") || "";
 
   const [activeCategory, setActiveCategory] = useState(
     urlCategory
@@ -104,6 +106,7 @@ const Discover = () => {
   const [sortBy, setSortBy] = useState("relevance");
   const [localQuery, setLocalQuery] = useState(urlQuery);
   const [localLocation, setLocalLocation] = useState(urlLocation);
+  const [localDate, setLocalDate] = useState(urlDate);
   const [activities, setActivities] = useState<ActivityCardProps[]>(curatedShowcaseActivities);
   const [loading, setLoading] = useState(true);
 
@@ -113,7 +116,6 @@ const Discover = () => {
       setLoading(true);
       const merged = new Map<string, ActivityCardProps>();
 
-      // 1. Live Postgres events
       const { data: dbEvents } = await supabase
         .from("events")
         .select("*")
@@ -137,7 +139,6 @@ const Discover = () => {
         });
       }
 
-      // 2. LocalStorage user-created activities
       try {
         const stored = JSON.parse(localStorage.getItem("outgo_user_created_activities") || "[]");
         if (Array.isArray(stored)) {
@@ -163,7 +164,6 @@ const Discover = () => {
         // Ignore storage read error
       }
 
-      // 3. Showcase defaults
       curatedShowcaseActivities.forEach((a) => {
         if (!merged.has(a.id)) merged.set(a.id, a);
       });
@@ -207,6 +207,11 @@ const Discover = () => {
       result = result.filter((a) => a.location.toLowerCase().includes(lower));
     }
 
+    const activeDate = localDate || urlDate;
+    if (activeDate) {
+      result = result.filter((a) => a.date === activeDate);
+    }
+
     if (sortBy === "date") {
       result = [...result].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
     } else if (sortBy === "popularity") {
@@ -214,28 +219,29 @@ const Discover = () => {
     }
 
     return result;
-  }, [activities, activeCategory, localQuery, urlQuery, localLocation, urlLocation, sortBy]);
+  }, [activities, activeCategory, localQuery, urlQuery, localLocation, urlLocation, localDate, urlDate, sortBy]);
 
-  const handleInPageSearch = (query: string, location: string) => {
+  const handleInPageSearch = (query: string, location: string, date: string) => {
     setLocalQuery(query);
     setLocalLocation(location);
+    setLocalDate(date);
   };
 
   return (
     <Layout>
       {/* Header */}
-      <section className="py-10 sm:py-12 bg-slate-50 border-b border-slate-200/80">
-        <div className="container-app">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
-            <div>
-              <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-slate-950 mb-2">
+      <section className="py-10 sm:py-14 bg-muted/30 border-b border-border/70">
+        <div className="container-app space-y-6">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="space-y-2 max-w-2xl">
+              <h1 className="text-2xl sm:text-4xl font-semibold text-foreground">
                 Discover Activities
               </h1>
-              <p className="text-slate-600 text-sm sm:text-base max-w-2xl">
+              <p className="text-muted-foreground text-sm sm:text-base leading-relaxed">
                 Browse live community sessions, runs, hikes, and studio workouts near you.
               </p>
             </div>
-            <Button asChild className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl w-fit shrink-0">
+            <Button asChild className="rounded-xl w-full sm:w-fit shrink-0 h-11">
               <Link to="/create">
                 <Plus className="w-4 h-4 mr-1.5" />
                 Create Activity
@@ -243,42 +249,40 @@ const Discover = () => {
             </Button>
           </div>
 
-          <SearchBar onSearch={(q, loc) => handleInPageSearch(q, loc)} />
+          <SearchBar onSearch={(q, loc, dt) => handleInPageSearch(q, loc, dt)} />
         </div>
       </section>
 
-      {/* Filters */}
-      <section className="py-4 border-b border-slate-200 sticky top-16 lg:top-20 bg-white/95 backdrop-blur-md z-30">
-        <div className="container-app">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex gap-1.5 overflow-x-auto pb-1 lg:pb-0 scrollbar-hide">
-              {categories.map((cat) => (
-                <Button
-                  key={cat.name}
-                  variant={activeCategory === cat.name ? "default" : "ghost"}
-                  size="sm"
-                  onClick={() => setActiveCategory(cat.name)}
-                  className={`flex-shrink-0 gap-1.5 rounded-lg ${
-                    activeCategory === cat.name ? "bg-slate-900 text-white hover:bg-slate-800" : ""
-                  }`}
-                >
-                  <cat.icon className="h-3.5 w-3.5" />
-                  {cat.name}
-                </Button>
-              ))}
-            </div>
+      {/* Filters (Fully wrapped on mobile — 0px horizontal overflow) */}
+      <section className="py-4 border-b border-border bg-background/95 backdrop-blur-md sticky top-16 lg:top-20 z-30">
+        <div className="container-app space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {categories.map((cat) => (
+              <Button
+                key={cat.name}
+                variant={activeCategory === cat.name ? "default" : "ghost"}
+                size="sm"
+                onClick={() => setActiveCategory(cat.name)}
+                className="gap-1.5 rounded-lg text-xs sm:text-sm h-8 sm:h-9 px-2.5 sm:px-3"
+              >
+                <cat.icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{cat.name}</span>
+              </Button>
+            ))}
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-1.5 text-xs bg-slate-100 px-2.5 py-1.5 rounded-lg border border-slate-200 max-w-full">
-                <MapPin className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-                <span className="font-medium text-slate-900 truncate max-w-[140px]">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 border-t border-border/50">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-xs bg-muted/60 px-2.5 py-1.5 rounded-lg border border-border min-w-0 max-w-full">
+                <MapPin className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="font-medium text-foreground truncate max-w-[140px] sm:max-w-[200px]">
                   {localLocation || urlLocation || userCity || "All locations"}
                 </span>
                 {(localLocation || urlLocation) && (
                   <button
                     type="button"
                     onClick={() => setLocalLocation("")}
-                    className="ml-1 text-slate-500 hover:text-slate-900"
+                    className="ml-1 text-muted-foreground hover:text-foreground"
                     title="Clear location filter"
                   >
                     <X className="h-3 w-3" />
@@ -291,47 +295,57 @@ const Discover = () => {
                     if (detected) setLocalLocation(detected);
                   }}
                   disabled={isLocating}
-                  className="ml-1 text-blue-600 hover:underline flex items-center gap-1 font-medium disabled:opacity-50"
+                  className="ml-1 text-primary hover:underline flex items-center gap-1 font-medium disabled:opacity-50 shrink-0"
                   title="Auto-detect current location"
                 >
                   <RefreshCw className={`h-3 w-3 ${isLocating ? "animate-spin" : ""}`} />
-                  {isLocating ? "..." : "Detect"}
+                  <span>{isLocating ? "..." : "Detect"}</span>
                 </button>
               </div>
-              <div className="flex items-center border border-slate-200 rounded-lg bg-white">
-                <Button
-                  variant={viewMode === "grid" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8 rounded-r-none"
-                  onClick={() => setViewMode("grid")}
-                  aria-label="Grid view"
-                >
-                  <Grid className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant={viewMode === "list" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8 rounded-l-none"
-                  onClick={() => setViewMode("list")}
-                  aria-label="List view"
-                >
-                  <List className="h-4 w-4" />
-                </Button>
-              </div>
+
+              <DatePickerField
+                value={localDate}
+                onChange={setLocalDate}
+                clearable
+                placeholder="Any date"
+                className="w-full sm:w-44"
+                buttonClassName="h-8 text-xs rounded-lg bg-background"
+              />
+            </div>
+
+            <div className="flex items-center border border-border rounded-lg bg-background shrink-0">
+              <Button
+                variant={viewMode === "grid" ? "secondary" : "ghost"}
+                size="icon"
+                className="h-8 w-8 rounded-r-none"
+                onClick={() => setViewMode("grid")}
+                aria-label="Grid view"
+              >
+                <Grid className="h-4 w-4" />
+              </Button>
+              <Button
+                variant={viewMode === "list" ? "secondary" : "ghost"}
+                size="icon"
+                className="h-8 w-8 rounded-l-none"
+                onClick={() => setViewMode("list")}
+                aria-label="List view"
+              >
+                <List className="h-4 w-4" />
+              </Button>
             </div>
           </div>
         </div>
       </section>
 
       {/* Results */}
-      <section className="py-8 sm:py-10 bg-slate-50/40">
+      <section className="py-8 sm:py-12">
         <div className="container-app">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-            <p className="text-sm text-slate-600">
-              Showing <span className="font-semibold text-slate-950">{filteredActivities.length}</span> activities
+            <p className="text-sm text-muted-foreground">
+              Showing <span className="font-semibold text-foreground">{filteredActivities.length}</span> activities
             </p>
             <select
-              className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-800"
+              className="bg-background border border-border rounded-xl px-3.5 py-2 text-sm text-foreground w-full sm:w-auto"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
             >
@@ -342,8 +356,8 @@ const Discover = () => {
           </div>
 
           {loading ? (
-            <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+            <div className="py-16 flex flex-col items-center justify-center gap-3 text-muted-foreground">
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
               <p className="text-sm font-medium">Loading live activities...</p>
             </div>
           ) : (
@@ -369,8 +383,8 @@ const Discover = () => {
           )}
 
           {!loading && filteredActivities.length === 0 && (
-            <div className="text-center py-20 bg-white rounded-2xl border border-slate-200 p-8">
-              <p className="text-slate-600 text-base">No activities found matching your filters.</p>
+            <div className="text-center py-16 bg-card rounded-2xl border border-border p-8">
+              <p className="text-muted-foreground text-base">No activities found matching your filters.</p>
               <Button
                 variant="outline"
                 className="mt-4 rounded-xl"
@@ -378,6 +392,7 @@ const Discover = () => {
                   setActiveCategory("All");
                   setLocalQuery("");
                   setLocalLocation("");
+                  setLocalDate("");
                 }}
               >
                 Clear All Filters

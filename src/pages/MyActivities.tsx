@@ -35,6 +35,7 @@ import {
   getPlatformFeeConfig,
   ServiceOrActivityInteraction,
 } from "@/lib/payments";
+import { formatTimeDisplay } from "@/components/ui/time-select-field";
 import { formatDistanceToNow } from "date-fns";
 import yogaImage from "@/assets/activity-yoga.jpg";
 import runningImage from "@/assets/activity-running.jpg";
@@ -325,7 +326,7 @@ const MyActivities = () => {
                         </span>
                         <span className="flex items-center gap-1">
                           <Clock className="h-4 w-4 text-primary" />
-                          {item.time}
+                          {formatTimeDisplay(item.time)}
                         </span>
                         <span className="flex items-center gap-1">
                           <MapPin className="h-4 w-4 text-primary" />
@@ -420,7 +421,7 @@ const MyActivities = () => {
                           </div>
                           <h3 className="font-semibold text-sm truncate">{act.title}</h3>
                           <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                            {act.date} • {act.time} • {act.location}
+                            {act.date} • {formatTimeDisplay(act.time)} • {act.location}
                           </p>
                           <div className="flex items-center justify-between mt-2">
                             <span className="text-xs text-primary font-medium">

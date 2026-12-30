@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useId } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
 export function useUnreadMessages() {
   const [unreadTotal, setUnreadTotal] = useState(0);
   const [unreadBySender, setUnreadBySender] = useState<Record<string, number>>({});
+  const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 
   const refreshUnread = useCallback(async () => {
     try {
@@ -41,7 +42,7 @@ export function useUnreadMessages() {
   useEffect(() => {
     refreshUnread();
 
-    const interval = setInterval(refreshUnread, 8000);
+    const interval = setInterval(refreshUnread, 10000);
 
     const onMessagesRead = () => {
       refreshUnread();
@@ -50,12 +51,19 @@ export function useUnreadMessages() {
 
     const {
       data: { subscription: authSub },
-    } = supabase.auth.onAuthStateChange(() => {
-      refreshUnread();
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        setUnreadTotal(0);
+        setUnreadBySender({});
+      } else {
+        refreshUnread();
+      }
     });
 
+    // Unique per-component-instance topic avoids Supabase singleton channel collision crashes
+    const channelName = `unread-messages-${instanceId}-${Math.random().toString(36).slice(2, 8)}`;
     const channel = supabase
-      .channel("unread-messages-tracker")
+      .channel(channelName)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "messages" },
@@ -71,7 +79,7 @@ export function useUnreadMessages() {
       authSub.unsubscribe();
       supabase.removeChannel(channel);
     };
-  }, [refreshUnread]);
+  }, [refreshUnread, instanceId]);
 
   return { unreadTotal, unreadBySender, refreshUnread };
 }

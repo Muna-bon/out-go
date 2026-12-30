@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useId } from "react";
 import {
   Dialog,
   DialogContent,
@@ -51,6 +51,7 @@ export const PartnerChatDialog = ({
   const [showReportModal, setShowReportModal] = useState(false);
   const { isSuspended } = useAdminStatus();
   const bottomRef = useRef<HTMLDivElement>(null);
+  const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 
   const loadMessages = useCallback(async () => {
     if (!partner?.id) return;
@@ -137,8 +138,9 @@ export const PartnerChatDialog = ({
 
     const interval = setInterval(loadMessages, 4000);
 
+    const channelName = `chat-${partner.id}-${instanceId}-${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase
-      .channel(`chat-${partner.id}`)
+      .channel(channelName)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "messages" },
@@ -152,7 +154,7 @@ export const PartnerChatDialog = ({
       clearInterval(interval);
       supabase.removeChannel(channel);
     };
-  }, [open, partner?.id, loadMessages]);
+  }, [open, partner?.id, loadMessages, instanceId]);
 
   useEffect(() => {
     if (bottomRef.current) {

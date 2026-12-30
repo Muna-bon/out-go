@@ -5,6 +5,7 @@ import EventCard, { type EventCardProps } from "@/components/cards/EventCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DatePickerField } from "@/components/ui/date-picker-field";
 import { supabase } from "@/integrations/supabase/client";
 import { Calendar, Loader2, Plus, Search } from "lucide-react";
 import yogaImage from "@/assets/activity-yoga.jpg";
@@ -86,6 +87,7 @@ export default function Events() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [dateFilter, setDateFilter] = useState("");
   const [priceFilter, setPriceFilter] = useState("all");
 
   useEffect(() => {
@@ -187,13 +189,14 @@ export default function Events() {
       const matchesCat =
         categoryFilter === "all" ||
         ev.category.toLowerCase().includes(categoryFilter.toLowerCase());
+      const matchesDate = !dateFilter || ev.date === dateFilter;
       const matchesPrice =
         priceFilter === "all" ||
         (priceFilter === "free" && (ev.price || 0) <= 0) ||
         (priceFilter === "paid" && (ev.price || 0) > 0);
-      return matchesQuery && matchesCat && matchesPrice;
+      return matchesQuery && matchesCat && matchesDate && matchesPrice;
     });
-  }, [liveEvents, searchQuery, categoryFilter, priceFilter]);
+  }, [liveEvents, searchQuery, categoryFilter, dateFilter, priceFilter]);
 
   return (
     <Layout>
@@ -223,8 +226,8 @@ export default function Events() {
           </section>
 
           {/* Filter Bar */}
-          <section className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="sm:col-span-6 relative">
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+            <div className="lg:col-span-4 relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 value={searchQuery}
@@ -234,7 +237,7 @@ export default function Events() {
               />
             </div>
 
-            <div className="sm:col-span-3">
+            <div className="lg:col-span-3">
               <Select value={categoryFilter} onValueChange={setCategoryFilter}>
                 <SelectTrigger className="bg-white border-slate-200 rounded-xl h-11">
                   <SelectValue placeholder="All Categories" />
@@ -250,7 +253,17 @@ export default function Events() {
               </Select>
             </div>
 
-            <div className="sm:col-span-3">
+            <div className="lg:col-span-3">
+              <DatePickerField
+                value={dateFilter}
+                onChange={setDateFilter}
+                clearable
+                placeholder="Filter by date"
+                buttonClassName="h-11 bg-white border-slate-200 rounded-xl"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
               <Select value={priceFilter} onValueChange={setPriceFilter}>
                 <SelectTrigger className="bg-white border-slate-200 rounded-xl h-11">
                   <SelectValue placeholder="All Pricing" />
@@ -285,6 +298,7 @@ export default function Events() {
                 onClick={() => {
                   setSearchQuery("");
                   setCategoryFilter("all");
+                  setDateFilter("");
                   setPriceFilter("all");
                 }}
                 className="rounded-xl"

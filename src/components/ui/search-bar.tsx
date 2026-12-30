@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, MapPin, Calendar, RefreshCw } from "lucide-react";
+import { Search, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DatePickerField } from "@/components/ui/date-picker-field";
 import { useUserLocation } from "@/context/LocationContext";
 
 interface SearchBarProps {
@@ -19,10 +20,10 @@ const SearchBar = ({ variant = "default", onSearch }: SearchBarProps) => {
   const [date, setDate] = useState("");
 
   useEffect(() => {
-    if (detectedLocation && !location) {
+    if (detectedLocation && detectedLocation !== "Detecting location..." && !location) {
       setLocation(detectedLocation);
     }
-  }, [detectedLocation]);
+  }, [detectedLocation, location]);
 
   const handleDetectGPS = async () => {
     const loc = await detectLocation(false);
@@ -49,28 +50,29 @@ const SearchBar = ({ variant = "default", onSearch }: SearchBarProps) => {
 
   return (
     <div
-      className={`flex flex-col sm:flex-row gap-3 ${
+      className={`w-full max-w-full flex flex-col lg:flex-row gap-3 ${
         isHero
-          ? "bg-background/95 backdrop-blur-md p-4 rounded-2xl shadow-elevated"
-          : "bg-card p-3 rounded-xl shadow-card"
+          ? "bg-background/95 backdrop-blur-md p-4 sm:p-5 rounded-2xl border border-border/80 shadow-elevated"
+          : "bg-card p-3.5 sm:p-4 rounded-2xl border border-border shadow-card"
       }`}
     >
-      <div className="flex-1 relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
+      <div className="flex-1 min-w-0 relative">
+        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
         <Input
           placeholder="Search activities, events, or gyms..."
-          className="pl-10 border-0 bg-muted/50 h-12 rounded-xl"
+          className="pl-10 border-border/60 bg-muted/40 h-11 rounded-xl w-full"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
         />
       </div>
-      <div className="flex gap-2">
-        <div className="relative flex-1 sm:flex-initial">
-          <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:items-center gap-2.5 w-full lg:w-auto min-w-0">
+        <div className="relative min-w-0 lg:w-48">
+          <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
           <Input
             placeholder="City or location"
-            className="pl-9 pr-9 border-0 bg-muted/50 h-12 rounded-xl sm:w-44"
+            className="pl-9 pr-9 border-border/60 bg-muted/40 h-11 rounded-xl w-full"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -85,17 +87,22 @@ const SearchBar = ({ variant = "default", onSearch }: SearchBarProps) => {
             <RefreshCw className={`h-3.5 w-3.5 ${isLocating ? "animate-spin text-primary" : ""}`} />
           </button>
         </div>
-        <div className="relative flex-1 sm:flex-initial">
-          <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
-          <Input
-            type="date"
-            className="pl-10 border-0 bg-muted/50 h-12 rounded-xl sm:w-36"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-        </div>
-        <Button size="lg" className={isHero ? "h-12 px-8" : "h-12"} onClick={handleSearch}>
+
+        <DatePickerField
+          value={date}
+          onChange={setDate}
+          placeholder="Select date"
+          clearable
+          className="min-w-0 lg:w-44"
+          buttonClassName="h-11 border-border/60 bg-muted/40 rounded-xl"
+        />
+
+        <Button
+          type="button"
+          size="lg"
+          className="h-11 px-6 rounded-xl w-full sm:col-span-2 lg:col-span-1 lg:w-auto shrink-0 font-medium"
+          onClick={handleSearch}
+        >
           Search
         </Button>
       </div>

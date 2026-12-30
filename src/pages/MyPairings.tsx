@@ -41,6 +41,8 @@ import { useUnreadMessages } from "@/hooks/useUnreadMessages";
 import { moderateContent, logSafetyFlag } from "@/utils/moderation";
 import PartnerChatDialog from "@/components/dialogs/PartnerChatDialog";
 import ReportModal from "@/components/modals/ReportModal";
+import { DatePickerField } from "@/components/ui/date-picker-field";
+import { TimeSelectField, formatTimeDisplay } from "@/components/ui/time-select-field";
 import { formatDistanceToNow } from "date-fns";
 
 interface PairingRequest {
@@ -330,13 +332,15 @@ const MyPairings = () => {
         return;
       }
 
-      const formattedDate = new Date(`${sessionDate}T${sessionTime}`).toLocaleString("en-US", {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      });
+      const dateObj = new Date(`${sessionDate}T00:00:00`);
+      const dateLabel = Number.isNaN(dateObj.getTime())
+        ? sessionDate
+        : dateObj.toLocaleDateString("en-US", {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+          });
+      const formattedDate = `${dateLabel}, ${formatTimeDisplay(sessionTime)}`;
 
       const sessionText = `📅 Session Scheduled: ${sessionActivity} • ${formattedDate} | Location: ${sessionLocation.trim()}`;
 
@@ -851,7 +855,7 @@ const MyPairings = () => {
 
       {/* Interactive Schedule Session Dialog */}
       <Dialog open={showScheduleDialog} onOpenChange={setShowScheduleDialog}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle>Schedule Workout Session</DialogTitle>
             <DialogDescription>
@@ -875,25 +879,24 @@ const MyPairings = () => {
               </Select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="session-date">Date</Label>
-                <Input
+                <DatePickerField
                   id="session-date"
-                  type="date"
                   value={sessionDate}
-                  onChange={(e) => setSessionDate(e.target.value)}
-                  required
+                  onChange={setSessionDate}
+                  minDate={new Date()}
+                  placeholder="Pick session date"
                 />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="session-time">Start Time</Label>
-                <Input
+                <TimeSelectField
                   id="session-time"
-                  type="time"
                   value={sessionTime}
-                  onChange={(e) => setSessionTime(e.target.value)}
-                  required
+                  onChange={setSessionTime}
+                  placeholder="Select time (AM/PM)"
                 />
               </div>
             </div>

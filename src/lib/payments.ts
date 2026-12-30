@@ -16,6 +16,7 @@ export interface PlatformFeeConfig {
   membershipFeePercent: number;
   currency: CurrencyCode;
   paystackPublicKey: string;
+  autoApproveVendors?: boolean;
 }
 
 export interface FeeBreakdown {
@@ -68,18 +69,30 @@ export interface ServiceOrActivityInteraction {
   createdAt: string;
 }
 
+export function sanitizePaystackKey(raw?: string | null): string {
+  if (!raw) return "";
+  return raw.trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "");
+}
+
+export function isValidPaystackPublicKey(raw?: string | null): boolean {
+  const clean = sanitizePaystackKey(raw);
+  return /^pk_(test|live)_[A-Za-z0-9]{10,}$/i.test(clean);
+}
+
 export function getPlatformFeeConfig(): PlatformFeeConfig {
-  const envKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY || "";
+  const envKey = sanitizePaystackKey(import.meta.env.VITE_PAYSTACK_PUBLIC_KEY || "");
   try {
     const raw = localStorage.getItem(FEE_SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const localKey = sanitizePaystackKey(parsed.paystackPublicKey || "");
       return {
         // Default 5% sustainable platform rate (can be toggled to 2% in Admin Settings anytime)
         activityFeePercent: Number(parsed.activityFeePercent ?? 5),
         membershipFeePercent: Number(parsed.membershipFeePercent ?? 5),
         currency: (parsed.currency as CurrencyCode) || "NGN",
-        paystackPublicKey: parsed.paystackPublicKey || envKey,
+        paystackPublicKey: localKey || envKey,
+        autoApproveVendors: Boolean(parsed.autoApproveVendors),
       };
     }
   } catch {}
@@ -92,7 +105,11 @@ export function getPlatformFeeConfig(): PlatformFeeConfig {
 }
 
 export function savePlatformFeeConfig(config: PlatformFeeConfig) {
-  localStorage.setItem(FEE_SETTINGS_KEY, JSON.stringify(config));
+  const cleanConfig: PlatformFeeConfig = {
+    ...config,
+    paystackPublicKey: sanitizePaystackKey(config.paystackPublicKey),
+  };
+  localStorage.setItem(FEE_SETTINGS_KEY, JSON.stringify(cleanConfig));
   window.dispatchEvent(new Event("outgo-fee-config-updated"));
 }
 

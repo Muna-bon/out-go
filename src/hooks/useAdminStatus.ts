@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
 const PRIMARY_ADMIN_EMAIL = "maimunahussaini66@gmail.com";
@@ -25,12 +25,19 @@ export function useAdminStatus(): AdminStatusResult {
   const [user, setUser] = useState<any>(null);
   const [role, setRole] = useState<string>("user");
   const [isLoading, setIsLoading] = useState(true);
+  const activeCheckIdRef = useRef(0);
 
-  const checkStatus = useCallback(async () => {
+  const checkStatus = useCallback(async (knownUser?: any) => {
+    const requestId = ++activeCheckIdRef.current;
+
     try {
-      const {
-        data: { user: authUser },
-      } = await supabase.auth.getUser();
+      let authUser = knownUser;
+      if (authUser === undefined) {
+        const { data } = await supabase.auth.getUser();
+        authUser = data?.user ?? null;
+      }
+
+      if (requestId !== activeCheckIdRef.current) return;
 
       if (!authUser) {
         setUser(null);
@@ -39,11 +46,13 @@ export function useAdminStatus(): AdminStatusResult {
         return;
       }
 
+      // Immediately clear stale role when user changes before async DB lookup completes
       setUser(authUser);
-
-      // Ensure primary admin always has elevated access even before profile query returns
-      let resolvedRole =
-        (authUser.email || "").toLowerCase() === PRIMARY_ADMIN_EMAIL ? "super_admin" : "user";
+      const defaultRole =
+        (authUser.email || "").trim().toLowerCase() === PRIMARY_ADMIN_EMAIL
+          ? "super_admin"
+          : "user";
+      setRole(defaultRole);
 
       const { data: profileRow } = await supabase
         .from("profiles")
@@ -51,15 +60,26 @@ export function useAdminStatus(): AdminStatusResult {
         .eq("id", authUser.id)
         .maybeSingle();
 
-      if (profileRow?.role) {
-        resolvedRole = profileRow.role;
-      }
+      if (requestId !== activeCheckIdRef.current) return;
 
-      setRole(resolvedRole);
+      if (profileRow?.role) {
+        // Primary admin account always retains admin capabilities unless database explicitly overrides differently
+        setRole(
+          (authUser.email || "").trim().toLowerCase() === PRIMARY_ADMIN_EMAIL
+            ? profileRow.role === "suspended"
+              ? "super_admin"
+              : profileRow.role
+            : profileRow.role
+        );
+      } else {
+        setRole(defaultRole);
+      }
     } catch {
-      // ignore fallback errors
+      // Keep defaultRole already set safely
     } finally {
-      setIsLoading(false);
+      if (requestId === activeCheckIdRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -68,8 +88,16 @@ export function useAdminStatus(): AdminStatusResult {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
-      checkStatus();
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || !session?.user) {
+        activeCheckIdRef.current++;
+        setUser(null);
+        setRole("user");
+        setIsLoading(false);
+        return;
+      }
+      setIsLoading(true);
+      checkStatus(session.user);
     });
 
     return () => {
@@ -77,11 +105,14 @@ export function useAdminStatus(): AdminStatusResult {
     };
   }, [checkStatus]);
 
+  const verifiedAdmin =
+    !isLoading && Boolean(user) && isAdminIdentity(user?.email, role);
+
   return {
     user,
     role,
-    isAdmin: isAdminIdentity(user?.email, role),
-    isSuspended: role.toLowerCase() === "suspended",
+    isAdmin: verifiedAdmin,
+    isSuspended: !isLoading && Boolean(user) && role.trim().toLowerCase() === "suspended",
     isLoading,
   };
 }

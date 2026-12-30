@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { MapPin, Calendar, Users, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { formatMoney, getPlatformFeeConfig } from "@/lib/payments";
+import { formatTimeDisplay } from "@/components/ui/time-select-field";
 
 export interface ActivityCardProps {
   id: string;
@@ -91,7 +92,7 @@ const ActivityCard = ({
               </div>
               <div className="flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-                <span>{time}</span>
+                <span>{formatTimeDisplay(time)}</span>
               </div>
             </div>
             <div className="flex items-center gap-1.5">

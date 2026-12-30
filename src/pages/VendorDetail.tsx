@@ -515,7 +515,19 @@ export default function VendorDetail() {
                 </div>
               </div>
 
-              {membershipActive ? (
+              {user?.id && vendor.owner_id && user.id === vendor.owner_id ? (
+                <div className="space-y-3">
+                  <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5 text-xs text-blue-950">
+                    <p className="font-semibold">You manage this studio listing</p>
+                    <p className="text-blue-800 mt-1">
+                      Track member inquiries, gym memberships, and monthly payout settlements in your Vendor Portal.
+                    </p>
+                  </div>
+                  <Button asChild className="w-full h-11 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-medium">
+                    <Link to="/vendor-dashboard">Open Vendor Portal</Link>
+                  </Button>
+                </div>
+              ) : membershipActive ? (
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-1.5">
                   <div className="flex items-center gap-2 text-emerald-800 font-semibold text-sm">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import SearchBar from "@/components/ui/search-bar";
 import ActivityCard from "@/components/cards/ActivityCard";
+import { useUserLocation } from "@/context/LocationContext";
 import yogaImage from "@/assets/activity-yoga.jpg";
 import runningImage from "@/assets/activity-running.jpg";
 import campingImage from "@/assets/activity-camping.jpg";
@@ -204,6 +205,7 @@ const Category = () => {
   const { slug } = useParams<{ slug: string }>();
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [selectedSubcategory, setSelectedSubcategory] = useState<string | null>(null);
+  const { location: userCity } = useUserLocation();
 
   const category = slug ? categoryData[slug] : null;
 
@@ -271,9 +273,9 @@ const Category = () => {
       </section>
 
       {/* Subcategories */}
-      <section className="py-6 border-b border-border bg-background">
+      <section className="py-5 border-b border-border bg-background">
         <div className="container-app">
-          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
+          <div className="flex flex-wrap gap-2">
             <Button
               variant={selectedSubcategory === null ? "default" : "ghost"}
               size="sm"
@@ -287,7 +289,6 @@ const Category = () => {
                 variant={selectedSubcategory === sub ? "default" : "ghost"}
                 size="sm"
                 onClick={() => setSelectedSubcategory(sub)}
-                className="flex-shrink-0"
               >
                 {sub}
               </Button>
@@ -297,15 +298,15 @@ const Category = () => {
       </section>
 
       {/* Search & Filters */}
-      <section className="py-6 border-b border-border sticky top-16 lg:top-20 bg-background/95 backdrop-blur-md z-30">
+      <section className="py-5 border-b border-border sticky top-16 lg:top-20 bg-background/95 backdrop-blur-md z-30">
         <div className="container-app">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <SearchBar />
             
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1 text-sm text-muted-foreground">
-                <MapPin className="h-4 w-4" />
-                <span>New York, NY</span>
+            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 shrink-0">
+              <div className="flex items-center gap-1.5 text-sm text-muted-foreground min-w-0">
+                <MapPin className="h-4 w-4 text-primary shrink-0" />
+                <span className="truncate max-w-[160px]">{userCity || "Your City"}</span>
               </div>
               <div className="flex items-center border border-border rounded-lg">
                 <Button
@@ -361,13 +362,12 @@ const Category = () => {
             {filteredActivities.map((activity, index) => (
               <motion.div
                 key={activity.id}
-                initial={{ opacity: 0, y: 20 }}
+                initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: index * 0.05 }}
+                className="min-w-0"
               >
-                <Link to={`/activity/${activity.id}`}>
-                  <ActivityCard {...activity} />
-                </Link>
+                <ActivityCard {...activity} />
               </motion.div>
             ))}
           </motion.div>

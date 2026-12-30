@@ -5,7 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { getPlatformFeeConfig, savePlatformFeeConfig, type PlatformFeeConfig } from "@/lib/payments";
+import {
+  getPlatformFeeConfig,
+  isValidPaystackPublicKey,
+  sanitizePaystackKey,
+  savePlatformFeeConfig,
+  type PlatformFeeConfig,
+} from "@/lib/payments";
 import { CheckCircle2, Save, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
@@ -16,12 +22,26 @@ export default function AdminSettings() {
     e.preventDefault();
     const actFee = Math.max(0, Math.min(30, Number(config.activityFeePercent) || 0));
     const memFee = Math.max(0, Math.min(30, Number(config.membershipFeePercent) || 0));
+    const cleanKey = sanitizePaystackKey(config.paystackPublicKey);
+    if (cleanKey.toLowerCase().startsWith("sk_")) {
+      toast.error("Secret Key entered instead of Public Key", {
+        description: "Please paste your Paystack Public Key starting with pk_test_ (never expose sk_ secret keys in frontend settings).",
+      });
+      return;
+    }
+    if (cleanKey && !isValidPaystackPublicKey(cleanKey)) {
+      toast.error("Invalid Paystack Public Key format", {
+        description: "Expected format: pk_test_... or pk_live_...",
+      });
+      return;
+    }
     savePlatformFeeConfig({
       ...config,
       activityFeePercent: actFee,
       membershipFeePercent: memFee,
-      paystackPublicKey: config.paystackPublicKey.trim(),
+      paystackPublicKey: cleanKey,
     });
+    setConfig((prev) => ({ ...prev, paystackPublicKey: cleanKey }));
     toast.success("Platform monetization & gateway settings saved.");
   };
 

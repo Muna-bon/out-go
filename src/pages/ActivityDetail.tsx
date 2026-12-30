@@ -41,6 +41,7 @@ import {
   getPlatformFeeConfig,
   recordInteractionAndTransaction,
 } from "@/lib/payments";
+import { formatTimeDisplay } from "@/components/ui/time-select-field";
 import PaymentCheckoutModal from "@/components/modals/PaymentCheckoutModal";
 import ReportModal from "@/components/modals/ReportModal";
 import yogaImage from "@/assets/activity-yoga.jpg";
@@ -168,6 +169,7 @@ const ActivityDetail = () => {
   const [activity, setActivity] = useState<ActivityDetailModel | null>(
     id && showcaseActivitiesData[id] ? showcaseActivitiesData[id] : null
   );
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(!(id && showcaseActivitiesData[id]));
   const [isLiked, setIsLiked] = useState(false);
   const [hasJoined, setHasJoined] = useState(false);
@@ -186,6 +188,22 @@ const ActivityDetail = () => {
     }
 
     const loadActivity = async () => {
+      try {
+        const { data: authRes } = await supabase.auth.getUser();
+        const uid = authRes?.user?.id || null;
+        setCurrentUserId(uid);
+
+        if (uid && /^[0-9a-f]{8}-/i.test(id)) {
+          const { data: regRow } = await supabase
+            .from("user_events")
+            .select("id")
+            .eq("user_id", uid)
+            .eq("event_id", id)
+            .maybeSingle();
+          if (regRow) setHasJoined(true);
+        }
+      } catch {}
+
       // 1. Check showcase presets
       if (showcaseActivitiesData[id]) {
         setActivity(showcaseActivitiesData[id]);
@@ -467,6 +485,9 @@ const ActivityDetail = () => {
 
   const spotsLeft = Math.max(0, activity.maxParticipants - activity.participants);
   const isPaid = activity.price > 0;
+  const isHost = Boolean(
+    currentUserId && activity.organizer.id && currentUserId === activity.organizer.id
+  );
 
   return (
     <Layout>
@@ -542,7 +563,7 @@ const ActivityDetail = () => {
               >
                 {[
                   { icon: Calendar, label: "Date", value: activity.date },
-                  { icon: Clock, label: "Time", value: activity.time },
+                  { icon: Clock, label: "Time", value: formatTimeDisplay(activity.time) },
                   { icon: Users, label: "Spots Left", value: `${spotsLeft} of ${activity.maxParticipants}` },
                   { icon: Clock, label: "Duration", value: activity.duration },
                 ].map((item) => (
@@ -672,30 +693,56 @@ const ActivityDetail = () => {
                       {isPaid ? formatMoney(activity.price, feeConfig.currency) : "Free"}
                     </span>
                   </div>
-                  <Button
-                    size="lg"
-                    className="w-full gap-2"
-                    onClick={handleOpenJoinDialog}
-                    disabled={spotsLeft === 0 || hasJoined}
-                  >
-                    {hasJoined ? (
-                      "Already Registered"
-                    ) : spotsLeft === 0 ? (
-                      "Activity Full"
-                    ) : isPaid ? (
-                      <>
-                        <CreditCard className="h-4 w-4" />
-                        Pay &amp; Join ({formatMoney(activity.price, feeConfig.currency)})
-                      </>
-                    ) : (
-                      "Join This Activity"
-                    )}
-                  </Button>
-                  <p className="text-xs text-center text-muted-foreground">
-                    {isPaid
-                      ? "Secured via OutGo Test Payment Gateway"
-                      : "Free to join • Instant confirmation"}
-                  </p>
+                  {isHost ? (
+                    <div className="space-y-2.5">
+                      <div className="rounded-xl bg-primary/5 border border-primary/20 p-3.5 text-xs text-foreground">
+                        <p className="font-semibold text-primary">You're hosting this activity</p>
+                        <p className="text-muted-foreground mt-1 leading-relaxed">
+                          Organizers manage guests directly rather than purchasing tickets for their own event.
+                        </p>
+                      </div>
+                      <Button asChild size="lg" className="w-full">
+                        <Link to="/my-activities?tab=created">Manage Attendees &amp; Payouts</Link>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full gap-2"
+                        onClick={handleShare}
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        Copy Event Link
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <Button
+                        size="lg"
+                        className="w-full gap-2"
+                        onClick={handleOpenJoinDialog}
+                        disabled={spotsLeft === 0 || hasJoined}
+                      >
+                        {hasJoined ? (
+                          "Already Registered"
+                        ) : spotsLeft === 0 ? (
+                          "Activity Full"
+                        ) : isPaid ? (
+                          <>
+                            <CreditCard className="h-4 w-4" />
+                            Pay &amp; Join ({formatMoney(activity.price, feeConfig.currency)})
+                          </>
+                        ) : (
+                          "Join This Activity"
+                        )}
+                      </Button>
+                      <p className="text-xs text-center text-muted-foreground">
+                        {isPaid
+                          ? "Secured via OutGo Test Payment Gateway"
+                          : "Free to join • Instant confirmation"}
+                      </p>
+                    </>
+                  )}
                 </div>
               </motion.div>
             </div>
@@ -709,7 +756,7 @@ const ActivityDetail = () => {
           <DialogHeader>
             <DialogTitle>Join Activity</DialogTitle>
             <DialogDescription>
-              Confirm your free spot for "{activity.title}" on {activity.date} at {activity.time}.
+              Confirm your free spot for "{activity.title}" on {activity.date} at {formatTimeDisplay(activity.time)}.
             </DialogDescription>
           </DialogHeader>
           <div className="py-3">
@@ -740,7 +787,7 @@ const ActivityDetail = () => {
         open={showCheckoutModal}
         onOpenChange={setShowCheckoutModal}
         itemTitle={activity.title}
-        itemSubtitle={`${activity.date} • ${activity.time}`}
+        itemSubtitle={`${activity.date} • ${formatTimeDisplay(activity.time)}`}
         kind="activity_ticket"
         grossAmount={activity.price}
         recipientName={activity.organizer.name}

@@ -9,6 +9,7 @@ import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { supabase } from "@/integrations/supabase/client";
+import { formatTimeDisplay } from "@/components/ui/time-select-field";
 import { toast } from "sonner";
 import yogaImage from "@/assets/activity-yoga.jpg";
 import runningImage from "@/assets/activity-running.jpg";
@@ -253,7 +254,7 @@ const ActivityConfirmed = () => {
                     </div>
                     <div>
                       <p className="text-sm text-muted-foreground">Time</p>
-                      <p className="font-medium">{activity.time}</p>
+                      <p className="font-medium">{formatTimeDisplay(activity.time)}</p>
                     </div>
                   </div>
                 </div>

@@ -29,6 +29,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { requireCompleteProfile } from "@/utils/profileValidation";
 import { moderateContent, logSafetyFlag } from "@/utils/moderation";
 import { calculateFeeBreakdown, formatMoney, getPlatformFeeConfig } from "@/lib/payments";
+import { DatePickerField } from "@/components/ui/date-picker-field";
+import { TimeSelectField, formatTimeDisplay } from "@/components/ui/time-select-field";
 import { toast } from "sonner";
 import {
   Select,
@@ -492,7 +494,7 @@ const CreateActivity = () => {
                               <RadioGroup
                                 onValueChange={field.onChange}
                                 defaultValue={field.value}
-                                className="grid grid-cols-2 gap-4"
+                                className="grid grid-cols-1 sm:grid-cols-2 gap-4"
                               >
                                 <Label
                                   htmlFor="informal"
@@ -599,7 +601,12 @@ const CreateActivity = () => {
                             <FormItem>
                               <FormLabel className="text-sm font-semibold">Date *</FormLabel>
                               <FormControl>
-                                <Input type="date" className="h-11" {...field} />
+                                <DatePickerField
+                                  value={field.value}
+                                  onChange={field.onChange}
+                                  minDate={new Date()}
+                                  placeholder="Pick activity date"
+                                />
                               </FormControl>
                               <FormMessage />
                             </FormItem>
@@ -613,7 +620,11 @@ const CreateActivity = () => {
                             <FormItem>
                               <FormLabel className="text-sm font-semibold">Start Time *</FormLabel>
                               <FormControl>
-                                <Input type="time" className="h-11" {...field} />
+                                <TimeSelectField
+                                  value={field.value}
+                                  onChange={field.onChange}
+                                  placeholder="Select time (AM/PM)"
+                                />
                               </FormControl>
                               <FormMessage />
                             </FormItem>
@@ -908,7 +919,7 @@ const CreateActivity = () => {
                               {form.getValues("location") || "Not specified"}
                             </dd>
                           </div>
-                          <div className="grid grid-cols-3 gap-4 pt-2 border-t border-border/60">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-border/60">
                             <div>
                               <dt className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Date</dt>
                               <dd className="font-medium text-sm mt-0.5">
@@ -918,7 +929,7 @@ const CreateActivity = () => {
                             <div>
                               <dt className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Time</dt>
                               <dd className="font-medium text-sm mt-0.5">
-                                {form.getValues("time") || "Not set"}
+                                {formatTimeDisplay(form.getValues("time")) || "Not set"}
                               </dd>
                             </div>
                             <div>

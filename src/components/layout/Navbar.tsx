@@ -44,7 +44,8 @@ const Navbar = () => {
   const navigate = useNavigate();
 
   const { unreadTotal } = useUnreadMessages();
-  const { isAdmin } = useAdminStatus();
+  const { user: adminAuthUser, isAdmin, isLoading: isAdminLoading } = useAdminStatus();
+  const showAdminNav = !isAdminLoading && Boolean(user) && Boolean(adminAuthUser) && user.id === adminAuthUser.id && isAdmin;
 
   const handleSignOut = async () => {
     try {
@@ -89,7 +90,7 @@ const Navbar = () => {
             </Link>
 
             {/* Center: Desktop Navigation */}
-            <div className="hidden lg:flex items-center justify-center gap-1 flex-1 min-w-0">
+            <div className="hidden lg:flex items-center justify-center gap-2 flex-1 min-w-0">
               {visibleLinks.map((link) => {
                 const isActive =
                   location.pathname === link.path ||
@@ -100,10 +101,10 @@ const Navbar = () => {
                   <Link
                     key={link.path}
                     to={link.path}
-                    className={`px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
                       isActive
                         ? "bg-primary/10 text-primary"
-                        : "text-foreground/75 hover:text-foreground hover:bg-muted/80"
+                        : "text-foreground/80 hover:text-foreground hover:bg-muted/80"
                     }`}
                   >
                     {link.name}
@@ -150,12 +151,12 @@ const Navbar = () => {
 
                   <div className="w-px h-5 bg-border mx-1 shrink-0" />
 
-                  {isAdmin && (
+                  {showAdminNav && (
                     <Link to="/admin" className="shrink-0">
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-9 gap-1.5 border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 rounded-lg whitespace-nowrap"
+                        className="h-9 gap-1.5 border-amber-500/40 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 rounded-lg whitespace-nowrap"
                       >
                         <Shield className="h-3.5 w-3.5" />
                         Admin
@@ -231,7 +232,7 @@ const Navbar = () => {
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
-              className="lg:hidden bg-background border-b border-border overflow-hidden"
+              className="lg:hidden bg-background border-b border-border overflow-y-auto max-h-[calc(100dvh-4rem)]"
             >
               <div className="container-app py-4 space-y-1.5">
                 {user && (
@@ -291,11 +292,11 @@ const Navbar = () => {
                     >
                       Vendor Dashboard
                     </Link>
-                    {isAdmin && (
+                    {showAdminNav && (
                       <Link
                         to="/admin"
                         onClick={() => setIsOpen(false)}
-                        className="flex items-center gap-2 px-4 py-3 rounded-xl text-base font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/10"
+                        className="flex items-center gap-2 px-4 py-3 rounded-xl text-base font-semibold text-amber-800 bg-amber-500/10"
                       >
                         <Shield className="h-4 w-4" />
                         Admin Console

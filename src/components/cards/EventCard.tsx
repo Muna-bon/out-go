@@ -3,6 +3,7 @@ import { Calendar, Clock, MapPin, Users, ArrowUpRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatMoney, getPlatformFeeConfig } from "@/lib/payments";
+import { formatTimeDisplay } from "@/components/ui/time-select-field";
 
 export interface EventCardProps {
   id: string;
@@ -95,7 +96,7 @@ const EventCard = ({
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>{time}</span>
+              <span>{formatTimeDisplay(time)}</span>
             </span>
           </div>
           <div className="flex items-center gap-1.5">

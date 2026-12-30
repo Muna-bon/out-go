@@ -24,9 +24,9 @@ export const Logo: React.FC<LogoProps> = ({
   };
 
   const textSizes = {
-    sm: "text-lg tracking-tight font-black",
-    md: "text-xl sm:text-2xl tracking-tight font-black",
-    lg: "text-3xl sm:text-4xl tracking-tight font-black",
+    sm: "text-lg tracking-normal font-bold",
+    md: "text-xl sm:text-2xl tracking-normal font-bold",
+    lg: "text-3xl sm:text-4xl tracking-normal font-bold",
   };
 
   return (
@@ -40,7 +40,7 @@ export const Logo: React.FC<LogoProps> = ({
         alt="OutGo mark"
         className={`${iconSizes[size]} object-contain drop-shadow-sm transition-transform duration-200 hover:scale-105`}
       />
-      <div className={`${textSizes[size]} font-sans leading-none flex items-center`}>
+      <div className={`${textSizes[size]} font-display leading-none flex items-center`}>
         <span
           className={
             lightText

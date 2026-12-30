@@ -310,7 +310,7 @@ const FindPartner = () => {
               />
             </div>
 
-            <div className="grid grid-cols-3 sm:flex sm:flex-wrap gap-2 w-full lg:w-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex lg:flex-wrap gap-2.5 w-full lg:w-auto">
               <Select value={activityFilter} onValueChange={setActivityFilter}>
                 <SelectTrigger className="w-full sm:w-[140px] h-11 text-xs sm:text-sm">
                   <Footprints className="h-4 w-4 mr-1.5 shrink-0 hidden sm:inline" />
